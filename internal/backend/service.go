@@ -15,6 +15,7 @@ import (
 	"funshell/internal/remotefiles"
 	"funshell/internal/security"
 	"funshell/internal/sshclient"
+	"funshell/internal/tunnel"
 )
 
 // Service exposes only Invoke to the WebView. Database handles, vault keys,
@@ -33,6 +34,8 @@ type Service struct {
 	sessions    *sshclient.Manager
 	files       remotefiles.Service
 	transfers   *filetransfer.Manager
+	tunnels     *tunnel.Manager
+	tunnelOps   chan struct{}
 	monitor     monitor.Service
 	geoip       *geoip.Service
 	ctx         context.Context
@@ -59,7 +62,7 @@ func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, erro
 	}
 	sessions := sshclient.NewManager(db, vault, emit)
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sessions, files: remotefiles.Service{SSH: sessions}, transfers: filetransfer.New(sessions, db, emit), monitor: monitor.Service{SSH: sessions}, geoip: geoip.New(paths.Config, func() bool { return settings.Get().GeoIPEnabled }), ctx: ctx, cancel: cancel}, nil
+	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sessions, files: remotefiles.Service{SSH: sessions}, transfers: filetransfer.New(sessions, db, emit), tunnels: tunnel.New(sessions), tunnelOps: make(chan struct{}, 1), monitor: monitor.Service{SSH: sessions}, geoip: geoip.New(paths.Config, func() bool { return settings.Get().GeoIPEnabled }), ctx: ctx, cancel: cancel}, nil
 }
 
 // ServiceShutdown is a Wails lifecycle method, excluded from frontend bindings.
@@ -69,7 +72,9 @@ func (s *Service) ServiceShutdown() error {
 		s.closed = true
 		s.mu.Unlock()
 		s.cancel()
+		s.tunnels.CancelAll()
 		s.sessions.Close()
+		s.tunnels.Close()
 		s.operations.Wait()
 		s.vault.Lock()
 		s.shutdownErr = s.db.Close()
@@ -88,6 +93,7 @@ type arguments struct {
 	Route              json.RawMessage        `json:"route"`
 	Preset             json.RawMessage        `json:"preset"`
 	Profile            json.RawMessage        `json:"profile"`
+	ProfileID          string                 `json:"profileId"`
 	Settings           *portable.Settings     `json:"settings"`
 	Key                string                 `json:"key"`
 	Direction          string                 `json:"direction"`
@@ -152,6 +158,9 @@ func (s *Service) Invoke(command string, raw json.RawMessage) (any, error) {
 }
 
 func (s *Service) InvokeContext(ctx context.Context, command string, raw json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -180,12 +189,14 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 		return s.fileCommand(ctx, command, a)
 	case "collect_server_snapshot", "get_system_info", "list_processes", "get_process_details", "terminate_process", "list_socket_listeners", "list_socket_connections", "trace_route", "lookup_geo_ip":
 		return s.monitorCommand(ctx, command, a)
+	case "list_tunnel_profiles", "save_tunnel_profile", "delete_tunnel_profile", "start_tunnel", "stop_tunnel", "list_tunnel_statuses":
+		return s.tunnelCommand(ctx, command, a)
 	}
 	s.storage.Lock()
 	defer s.storage.Unlock()
 	switch command {
 	case "get_backend_capabilities":
-		return map[string]bool{"ssh": true, "monitor": true, "files": true, "tunnels": false, "sshCompression": false}, nil
+		return map[string]bool{"ssh": true, "monitor": true, "files": true, "tunnels": true, "sshCompression": false}, nil
 	case "health":
 		return "ok", nil
 	case "get_runtime_paths":
@@ -222,10 +233,8 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 		return s.connections(command, a)
 	case "list_keys", "import_private_key", "import_private_key_file", "generate_private_key", "delete_key":
 		return s.keys(command, a)
-	case "list_command_history", "record_command_history", "set_command_favorite", "clear_command_history", "list_command_presets", "save_command_preset", "delete_command_preset", "list_tunnel_profiles", "save_tunnel_profile", "delete_tunnel_profile", "list_transfer_history", "mark_transfer_history_viewed", "clear_transfer_history":
+	case "list_command_history", "record_command_history", "set_command_favorite", "clear_command_history", "list_command_presets", "save_command_preset", "delete_command_preset", "list_transfer_history", "mark_transfer_history_viewed", "clear_transfer_history":
 		return s.records(command, a)
-	case "list_tunnel_statuses":
-		return []any{}, nil // No runtime tunnel can exist before SSH is migrated.
 	default:
 		return nil, fmt.Errorf("Go 后端尚未迁移此功能: %s", command)
 	}

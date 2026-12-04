@@ -20,18 +20,6 @@ type presetInput struct {
 	SortOrder int      `json:"sortOrder"`
 }
 
-type tunnelInput struct {
-	ID           string  `json:"id"`
-	ConnectionID string  `json:"connectionId"`
-	Name         string  `json:"name"`
-	Kind         string  `json:"kind"`
-	BindHost     string  `json:"bindHost"`
-	BindPort     int     `json:"bindPort"`
-	TargetHost   *string `json:"targetHost"`
-	TargetPort   *int    `json:"targetPort"`
-	AutoStart    bool    `json:"autoStart"`
-}
-
 func (s *Service) records(command string, a arguments) (any, error) {
 	switch command {
 	case "list_command_history":
@@ -77,25 +65,6 @@ ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,scope_id=excluded.scope_id,na
 		return input, err
 	case "delete_command_preset":
 		return nil, s.db.Exec("DELETE FROM command_presets WHERE id=?", a.ID)
-	case "list_tunnel_profiles":
-		return s.db.Query("SELECT id,connection_id,name,kind,bind_host,bind_port,target_host,target_port,auto_start FROM tunnel_profiles ORDER BY name")
-	case "save_tunnel_profile":
-		input, err := decode[tunnelInput](a.Profile)
-		if err != nil {
-			return nil, err
-		}
-		input.ID, input.Name = idOrNew(input.ID), strings.TrimSpace(input.Name)
-		if input.Name == "" || input.ConnectionID == "" || strings.TrimSpace(input.BindHost) == "" || input.BindPort < 0 || input.BindPort > 65535 || !slices.Contains([]string{"local", "remote", "dynamic"}, input.Kind) {
-			return nil, errors.New("隧道名称、连接、绑定地址或类型无效")
-		}
-		if input.Kind != "dynamic" && (input.TargetHost == nil || strings.TrimSpace(*input.TargetHost) == "" || input.TargetPort == nil || *input.TargetPort < 1 || *input.TargetPort > 65535) {
-			return nil, errors.New("隧道目标主机或端口无效")
-		}
-		err = s.db.Exec(`INSERT INTO tunnel_profiles(id,connection_id,name,kind,bind_host,bind_port,target_host,target_port,auto_start) VALUES(?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET connection_id=excluded.connection_id,name=excluded.name,kind=excluded.kind,bind_host=excluded.bind_host,bind_port=excluded.bind_port,target_host=excluded.target_host,target_port=excluded.target_port,auto_start=excluded.auto_start`, input.ID, input.ConnectionID, input.Name, input.Kind, input.BindHost, input.BindPort, input.TargetHost, input.TargetPort, input.AutoStart)
-		return input, err
-	case "delete_tunnel_profile":
-		return nil, s.db.Exec("DELETE FROM tunnel_profiles WHERE id=?", a.ID)
 	case "list_transfer_history":
 		return s.db.Query("SELECT session_id,task_id,direction,source,destination,transferred,total,state,updated_at,viewed FROM transfer_history ORDER BY updated_at DESC LIMIT 500")
 	case "mark_transfer_history_viewed":

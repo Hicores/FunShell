@@ -66,6 +66,7 @@ type managedSession struct {
 	pendingBytes int
 	fileOpening  chan struct{}
 	commands     chan struct{}
+	forwarding   chan struct{}
 }
 
 func NewManager(db *persistence.Database, secrets SecretSource, emit EventSink) *Manager {
@@ -96,7 +97,7 @@ func (m *Manager) reserve(id string) (*managedSession, error) {
 		return nil, context.Canceled
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &managedSession{id: id, ctx: ctx, cancel: cancel, emit: m.emit, fileOpening: make(chan struct{}, 32), commands: make(chan struct{}, 32)}
+	s := &managedSession{id: id, ctx: ctx, cancel: cancel, emit: m.emit, fileOpening: make(chan struct{}, 32), commands: make(chan struct{}, 32), forwarding: make(chan struct{}, 32)}
 	m.sessions[id] = s
 	m.jobs.Add(1)
 	context.AfterFunc(ctx, func() { s.finish(nil) })

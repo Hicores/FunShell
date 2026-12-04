@@ -10,7 +10,7 @@ import (
 func TestMonitorCapabilitiesValidationAndGeoIPSetting(t *testing.T) {
 	s := testService(t)
 	capabilities := call(t, s, "get_backend_capabilities", nil).(map[string]bool)
-	if !capabilities["monitor"] || !capabilities["files"] || capabilities["tunnels"] {
+	if !capabilities["monitor"] || !capabilities["files"] || !capabilities["tunnels"] {
 		t.Fatal("capability rollout mismatch")
 	}
 	info := call(t, s, "lookup_geo_ip", map[string]any{"ip": "1.1.2.1"}).(geoip.Info)

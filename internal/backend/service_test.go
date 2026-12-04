@@ -189,7 +189,7 @@ func TestStartupQueriesReturnArraysAndUnsupportedCommandsReject(t *testing.T) {
 			t.Fatalf("%s did not return an empty array", command)
 		}
 	}
-	if _, err := s.Invoke("start_tunnel", json.RawMessage(`{"sessionId":"test","profileId":"test"}`)); err == nil || !strings.Contains(err.Error(), "尚未迁移") {
+	if _, err := s.Invoke("unimplemented_command", json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "尚未迁移") {
 		t.Fatal("unported command did not explicitly reject")
 	}
 	if _, err := s.Invoke("save_connection", json.RawMessage(`{"input":{"password":123}}`)); err == nil || strings.Contains(err.Error(), "123") {

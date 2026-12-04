@@ -27,6 +27,8 @@ type testSSHServer struct {
 	keyboardOnly   bool
 	sftpStall      bool
 	subsystemStall bool
+	globalRequest  func(*ssh.Request, <-chan struct{}) bool
+	directStall    bool
 	sizes          chan [2]int
 	commands       chan string
 }
@@ -116,6 +118,9 @@ func (s *testSSHServer) serve(socket net.Conn) {
 	s.jobs.Go(func() { connection.Wait(); close(closed) })
 	s.jobs.Go(func() {
 		for request := range requests {
+			if s.globalRequest != nil && s.globalRequest(request, closed) {
+				continue
+			}
 			if request.WantReply {
 				request.Reply(true, nil)
 			}
@@ -130,6 +135,10 @@ func (s *testSSHServer) serve(socket net.Conn) {
 			}
 			s.jobs.Go(func() { s.session(remote, requests, closed) })
 		case "direct-tcpip":
+			if s.directStall {
+				s.jobs.Go(func() { <-closed; channel.Reject(ssh.ConnectionFailed, "closed") })
+				continue
+			}
 			var target struct {
 				Host       string
 				Port       uint32

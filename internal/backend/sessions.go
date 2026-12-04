@@ -28,7 +28,11 @@ func (s *Service) sessionCommand(ctx context.Context, command string, a argument
 		if a.Rows != nil {
 			rows = *a.Rows
 		}
-		return s.sessions.Connect(ctx, *a.ConnectionID, a.RequestedSessionID, columns, rows)
+		descriptor, err := s.sessions.Connect(ctx, *a.ConnectionID, a.RequestedSessionID, columns, rows)
+		if err == nil && descriptor.State == "connected" {
+			descriptor.Warnings = append(descriptor.Warnings, s.autoStartTunnels(ctx, descriptor.ID, *a.ConnectionID)...)
+		}
+		return descriptor, err
 	case "disconnect_session":
 		return nil, s.sessions.Disconnect(a.SessionID)
 	case "activate_terminal_output":
