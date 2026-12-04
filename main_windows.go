@@ -28,9 +28,13 @@ var frontend embed.FS
 type Bridge struct {
 	service *backend.Service
 	window  *application.WebviewWindow
+	host    *desktopHost
 }
 
 func (b *Bridge) Invoke(ctx context.Context, command string, args json.RawMessage) (any, error) {
+	if value, handled, err := b.host.invoke(ctx, command, args); handled {
+		return value, err
+	}
 	if command == "set_window_theme" {
 		var input struct {
 			Theme string `json:"theme"`
@@ -38,7 +42,7 @@ func (b *Bridge) Invoke(ctx context.Context, command string, args json.RawMessag
 		if err := json.Unmarshal(args, &input); err != nil || (input.Theme != "light" && input.Theme != "dark") {
 			return nil, fmt.Errorf("无效的窗口主题")
 		}
-		return nil, desktop.SetTheme(uintptr(b.window.NativeWindow()), input.Theme == "dark")
+		return nil, desktop.SetTheme(uintptr(b.host.caller(ctx).NativeWindow()), input.Theme == "dark")
 	}
 	return b.service.InvokeContext(ctx, command, args)
 }
@@ -105,26 +109,31 @@ func run() error {
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "FunShell", Width: 1440, Height: 900, MinWidth: 1000, MinHeight: 640,
 		URL: "/", BackgroundColour: application.NewRGB(245, 247, 250),
-		Windows: application.WindowsWindow{Theme: application.Light},
+		Windows:        application.WindowsWindow{Theme: application.Light},
+		EnableFileDrop: true,
 	})
-	app.RegisterService(application.NewService(&Bridge{service: service, window: mainWindow}))
+	host := &desktopHost{app: app, main: mainWindow}
+	host.bindDrops()
+	app.RegisterService(application.NewService(&Bridge{service: service, window: mainWindow, host: host}))
 	var ready atomic.Bool
 	if *smokeReport != "" {
 		app.Event.On("funshell-ready", func(*application.CustomEvent) {
 			if !ready.CompareAndSwap(false, true) {
 				return
 			}
-			report, _ := json.MarshalIndent(map[string]any{"ready": true, "runtime": "wails", "backend": "go", "at": time.Now().UTC().Format(time.RFC3339)}, "", "  ")
-			if err := os.WriteFile(*smokeReport, report, 0600); err != nil {
-				logger.Error("smoke report failed", "error", err)
+			// Also verify a real secondary WebView and its window-scoped close IPC.
+			// Synthetic session data deliberately exercises the editor's read-error UI.
+			err := smokeEditor(app, host, *smokeReport)
+			if err != nil {
+				logger.Error("editor smoke failed", "error", err)
 				ready.Store(false)
+				app.Quit()
 			}
-			app.Quit()
 		})
 		go func() {
 			select {
 			case <-time.After(40 * time.Second):
-				if !ready.Load() {
+				if _, err := os.Stat(*smokeReport); err != nil {
 					logger.Error("frontend readiness timeout")
 					app.Quit()
 				}
@@ -137,6 +146,11 @@ func run() error {
 	}
 	if *smokeReport != "" && !ready.Load() {
 		return fmt.Errorf("Go UI readiness check failed; see %s", logfile.Name())
+	}
+	if *smokeReport != "" {
+		if _, err := os.Stat(*smokeReport); err != nil {
+			return fmt.Errorf("Go editor UI readiness check failed; see %s", logfile.Name())
+		}
 	}
 	return nil
 }

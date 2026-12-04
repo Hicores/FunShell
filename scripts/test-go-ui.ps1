@@ -19,6 +19,6 @@ if (-not $process.WaitForExit(55000)) {
 $process.Refresh()
 if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) { throw "Go UI smoke test failed; inspect $testDirectory\logs" }
 $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-if (-not $result.ready -or $result.backend -ne "go" -or $result.runtime -ne "wails") { throw "Invalid Go UI readiness report" }
-Write-Host "Go UI smoke test passed: native WebView -> React startup queries -> Go/SQLite -> frontend ready event"
+if (-not $result.ready -or $result.backend -ne "go" -or $result.runtime -ne "wails" -or -not $result.editorWindow -or -not $result.editorReadErrorAndClose) { throw "Invalid Go UI readiness report" }
+Write-Host "Go UI smoke test passed: native WebView -> Go/SQLite startup -> secondary editor WebView -> read-error UI -> scoped close IPC"
 Write-Host "Report: $report"

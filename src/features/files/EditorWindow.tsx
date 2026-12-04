@@ -1,8 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FileText, LoaderCircle, Save, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { api, isTauri } from "../../lib/ipc";
 import { applyTheme } from "../../lib/theme";
+import { invokeGo, isWails, wailsRuntime } from "../../lib/wails";
 
 interface EditorWindowProps {
   sessionId: string;
@@ -19,6 +20,20 @@ export function EditorWindow({ sessionId, path, serverName }: EditorWindowProps)
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
+  const closeRef = useRef<() => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    if (!isWails()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void wailsRuntime().then(({ Events }) => {
+      if (!disposed) unlisten = Events.On("funshell-editor-close-requested", (event) => {
+        const target = event.data as { sessionId: string; path: string } | undefined;
+        if (target?.sessionId === sessionId && target.path === path) void closeRef.current();
+      });
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }, [sessionId, path]);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
@@ -46,12 +61,14 @@ export function EditorWindow({ sessionId, path, serverName }: EditorWindowProps)
     if (dirty && !window.confirm("文件有未保存修改，确认关闭？")) return;
     setCloseError(null);
     try {
-      if (isTauri()) await getCurrentWindow().close();
+      if (isWails()) await invokeGo("close_editor_window");
+      else if (isTauri()) await getCurrentWindow().close();
       else window.close();
     } catch (reason) {
       setCloseError(String(reason));
     }
   };
+  closeRef.current = close;
 
   const save = async () => {
     setSaving(true);

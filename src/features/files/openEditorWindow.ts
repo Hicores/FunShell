@@ -1,5 +1,6 @@
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { isTauri } from "../../lib/ipc";
+import { invokeGo, isWails } from "../../lib/wails";
 
 const editorWindows = new Map<string, WebviewWindow>();
 let editorSequence = 0;
@@ -15,6 +16,15 @@ export async function openRemoteEditorWindow(
   serverName: string,
   onError: (message: string) => void,
 ) {
+  if (isWails()) {
+    try {
+      await invokeGo("open_editor_window", { sessionId, path, name, serverName });
+      return true;
+    } catch (error) {
+      onError(`打开文本编辑窗口失败：${String(error)}`);
+      return false;
+    }
+  }
   if (!isTauri()) return false;
   const key = editorKey(sessionId, path);
   const existing = editorWindows.get(key);

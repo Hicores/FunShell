@@ -61,6 +61,7 @@
 .system-info-button { display: flex; align-items: center; justify-content: center; gap: 7px; height: 29px; border: 1px solid var(--border); background: var(--bg-accent-soft); }
 .metrics-block { display: grid; gap: 6px; }
 .server-sidebar [hidden] { display: none; }
+.file-table-wrap.file-drop-target-active { outline: 2px solid var(--accent); outline-offset: -2px; }
 .metric-line { gap: 9px; }
 .metric-line span { width: 35px; }
 .metric-line strong { font-weight: 500; }

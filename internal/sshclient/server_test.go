@@ -16,17 +16,19 @@ import (
 )
 
 type testSSHServer struct {
-	listener      net.Listener
-	signer        ssh.Signer
-	authenticated atomic.Int64
-	mu            sync.Mutex
-	sockets       map[net.Conn]bool
-	jobs          sync.WaitGroup
-	publicKey     ssh.PublicKey
-	sudoPassword  string
-	keyboardOnly  bool
-	sizes         chan [2]int
-	commands      chan string
+	listener       net.Listener
+	signer         ssh.Signer
+	authenticated  atomic.Int64
+	mu             sync.Mutex
+	sockets        map[net.Conn]bool
+	jobs           sync.WaitGroup
+	publicKey      ssh.PublicKey
+	sudoPassword   string
+	keyboardOnly   bool
+	sftpStall      bool
+	subsystemStall bool
+	sizes          chan [2]int
+	commands       chan string
 }
 
 func startTestSSH(t *testing.T, configure func(*testSSHServer)) *testSSHServer {
@@ -168,6 +170,16 @@ func (s *testSSHServer) session(channel ssh.Channel, requests <-chan *ssh.Reques
 	defer channel.Close()
 	for request := range requests {
 		switch request.Type {
+		case "subsystem":
+			if s.subsystemStall {
+				<-closed
+				return
+			}
+			request.Reply(true, nil)
+			if s.sftpStall {
+				io.Copy(io.Discard, channel)
+				return
+			}
 		case "pty-req":
 			var dimensions struct {
 				Term                         string

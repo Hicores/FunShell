@@ -25,7 +25,7 @@ try {
     Invoke-NativeChecked "docker" @("compose", "-p", $project, "-f", $compose, "up", "--build", "--detach", "--wait")
     $env:FUNSHELL_DOCKER_SSH = "1"
     $env:FUNSHELL_DOCKER_PROJECT = $project
-    Invoke-NativeChecked "go" @("test", "./internal/sshclient", "-run", "^TestDocker", "-count=1", "-v", "-timeout", "120s")
+    Invoke-NativeChecked "go" @("test", "./internal/sshclient", "./internal/backend", "-run", "^TestDocker", "-count=1", "-v", "-timeout", "180s")
 }
 finally {
     $env:FUNSHELL_DOCKER_SSH = $previousDockerTest

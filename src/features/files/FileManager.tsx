@@ -1,4 +1,3 @@
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArrowRight, Download, File, Folder, FolderPlus, Link2, Plus, RefreshCw, Save, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContextMenu } from "../../components/common/ContextMenu";
@@ -6,7 +5,8 @@ import { IconButton } from "../../components/common/IconButton";
 import { Modal } from "../../components/common/Modal";
 import { useVirtualRows, VirtualTableSpacer } from "../../components/common/useVirtualRows";
 import { formatBytes, formatIdentity, formatMode } from "../../lib/format";
-import { api, isTauri } from "../../lib/ipc";
+import { api, isDesktop } from "../../lib/ipc";
+import { chooseUploadFiles, chooseDownloadPath } from "../../lib/desktopFiles";
 import { useAppStore } from "../../stores/appStore";
 import type { RemoteFileEntry, RemoteIdentities, WorkspaceTab } from "../../types";
 import { ArchiveDialog, type ArchiveDialogState } from "./ArchiveDialog";
@@ -186,7 +186,7 @@ export function FileManager({ tab }: { tab: WorkspaceTab }) {
   };
 
   const editEntry = async (file: RemoteFileEntry) => {
-    if (isTauri()) {
+    if (isDesktop()) {
       setContext(null);
       await openRemoteEditorWindow(tab.sessionId, file.path, file.name, tab.title, notify);
       return;
@@ -271,9 +271,9 @@ export function FileManager({ tab }: { tab: WorkspaceTab }) {
   const { uploadPaths, uploadWarning } = usePathUpload(tab, path, refresh, notify);
 
   const uploadFiles = async (destinationPath = path) => {
-    if (!isTauri()) return notify("桌面程序中可选择本地文件上传");
-    const picked = await open({ multiple: true, directory: false });
-    await uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : [], destinationPath);
+    if (!isDesktop()) return notify("桌面程序中可选择本地文件上传");
+    try { await uploadPaths(await chooseUploadFiles(), destinationPath); }
+    catch (error) { notify(String(error)); }
   };
 
   const { dropActive, dropHandlers } = useFileDrop(
@@ -285,9 +285,11 @@ export function FileManager({ tab }: { tab: WorkspaceTab }) {
 
   const downloadFile = async (file: RemoteFileEntry) => {
     if (file.kind === "directory") return notify("目录请使用打包传输");
-    if (!isTauri()) return notify(`演示模式：下载 ${file.name}`);
-    const localPath = await save({ defaultPath: file.name });
-    if (localPath) await api.downloadRemoteFile(tab.sessionId, file.path, localPath);
+    if (!isDesktop()) return notify(`演示模式：下载 ${file.name}`);
+    try {
+      const localPath = await chooseDownloadPath(file.name);
+      if (localPath) await api.downloadRemoteFile(tab.sessionId, file.path, localPath);
+    } catch (error) { notify(String(error)); }
   };
 
   const openCreateDialog = (kind: "file" | "directory", parentPath = path) => setCreateDialog({ kind, name: "", parentPath });
@@ -438,7 +440,7 @@ export function FileManager({ tab }: { tab: WorkspaceTab }) {
           <IconButton label="下载" disabled={!selected} onClick={() => selected && void downloadFile(selected)}><Download size={16} /></IconButton>
           <IconButton label="删除" disabled={!selected} onClick={() => selected && void remove(selected)}><Trash2 size={16} /></IconButton>
         </div>
-        <div ref={(node) => { dropTargetRef.current = node; virtualFiles.containerRef.current = node; }} className={`file-table-wrap ${dropActive ? "drop-active" : ""}`} {...dropHandlers} onContextMenu={(event) => { event.preventDefault(); setSelected(null); setContext({ x: event.clientX, y: event.clientY, file: null, targetPath: path }); }}>
+        <div id={`file-drop-${tab.id}`} data-file-drop-target={active ? "" : undefined} ref={(node) => { dropTargetRef.current = node; virtualFiles.containerRef.current = node; }} className={`file-table-wrap ${dropActive ? "drop-active" : ""}`} {...dropHandlers} onContextMenu={(event) => { event.preventDefault(); setSelected(null); setContext({ x: event.clientX, y: event.clientY, file: null, targetPath: path }); }}>
           <table className="data-table file-table virtualized-table">
             <thead><tr><th>文件名</th><th>大小</th><th>类型</th><th>修改时间</th><th>权限</th><th>用户/用户组</th></tr></thead>
             <tbody>

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"sync"
 
+	"funshell/internal/filetransfer"
 	"funshell/internal/persistence"
 	"funshell/internal/portable"
+	"funshell/internal/remotefiles"
 	"funshell/internal/security"
 	"funshell/internal/sshclient"
 )
@@ -27,6 +29,8 @@ type Service struct {
 	settings    *portable.SettingsStore
 	vault       *security.Vault
 	sessions    *sshclient.Manager
+	files       remotefiles.Service
+	transfers   *filetransfer.Manager
 }
 
 func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, error) {
@@ -47,7 +51,8 @@ func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, erro
 	if len(emitters) > 0 {
 		emit = emitters[0]
 	}
-	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sshclient.NewManager(db, vault, emit)}, nil
+	sessions := sshclient.NewManager(db, vault, emit)
+	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sessions, files: remotefiles.Service{SSH: sessions}, transfers: filetransfer.New(sessions, db, emit)}, nil
 }
 
 // ServiceShutdown is a Wails lifecycle method, excluded from frontend bindings.
@@ -80,7 +85,7 @@ type arguments struct {
 	Direction          string                 `json:"direction"`
 	Theme              string                 `json:"theme"`
 	Password           string                 `json:"password"`
-	Mode               string                 `json:"mode"`
+	Mode               json.RawMessage        `json:"mode"`
 	ConnectionID       *string                `json:"connectionId"`
 	Search             string                 `json:"search"`
 	Limit              int                    `json:"limit"`
@@ -97,6 +102,20 @@ type arguments struct {
 	Rows               *int                   `json:"rows"`
 	DataBase64         string                 `json:"dataBase64"`
 	Info               *sshclient.HostKeyInfo `json:"info"`
+	From               string                 `json:"from"`
+	To                 string                 `json:"to"`
+	Content            string                 `json:"content"`
+	Directory          bool                   `json:"directory"`
+	Recursive          bool                   `json:"recursive"`
+	Owner              string                 `json:"owner"`
+	Group              string                 `json:"group"`
+	SourcePath         string                 `json:"sourcePath"`
+	ArchivePath        string                 `json:"archivePath"`
+	DestinationPath    string                 `json:"destinationPath"`
+	LocalPath          string                 `json:"localPath"`
+	RemotePath         string                 `json:"remotePath"`
+	TaskID             string                 `json:"taskId"`
+	Confirmed          bool                   `json:"confirmed"`
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {
@@ -136,12 +155,14 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 	switch command {
 	case "trust_host_key", "connect_session", "disconnect_session", "send_terminal_input", "submit_terminal_command", "resize_terminal", "execute_command", "activate_terminal_output", "measure_session_latency":
 		return s.sessionCommand(ctx, command, a)
+	case "list_remote_files", "list_remote_identities", "read_remote_text", "write_remote_text", "create_remote_file", "create_remote_directory", "rename_remote_path", "delete_remote_path", "chmod_remote_path", "chown_remote_path", "create_remote_archive", "extract_remote_archive", "upload_remote_file", "download_remote_file", "upload_remote_directory", "inspect_local_upload", "cancel_file_transfer", "open_remote_file":
+		return s.fileCommand(ctx, command, a)
 	}
 	s.storage.Lock()
 	defer s.storage.Unlock()
 	switch command {
 	case "get_backend_capabilities":
-		return map[string]bool{"ssh": true, "monitor": false, "files": false, "tunnels": false, "sshCompression": false}, nil
+		return map[string]bool{"ssh": true, "monitor": false, "files": true, "tunnels": false, "sshCompression": false}, nil
 	case "health":
 		return "ok", nil
 	case "get_runtime_paths":
@@ -169,7 +190,11 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 		s.vault.Lock()
 		return nil, nil
 	case "change_vault_mode":
-		return nil, s.vault.ChangeMode(a.Mode, a.Password)
+		mode, err := decode[string](a.Mode)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.vault.ChangeMode(mode, a.Password)
 	case "list_connections", "save_connection", "delete_connection", "move_connection", "list_folders", "save_folder", "delete_folder", "list_proxies", "save_proxy", "list_routes", "save_route":
 		return s.connections(command, a)
 	case "list_keys", "import_private_key", "import_private_key_file", "generate_private_key", "delete_key":

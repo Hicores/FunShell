@@ -1,6 +1,7 @@
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState, type DragEventHandler, type RefObject } from "react";
 import { isTauri } from "../../lib/ipc";
+import { isWails, wailsRuntime } from "../../lib/wails";
 
 interface DropPoint { x: number; y: number }
 
@@ -23,6 +24,23 @@ export function useFileDrop<T extends HTMLElement>(targetRef: RefObject<T | null
   const onUnsupportedRef = useRef(onUnsupported);
   useEffect(() => { onPathsRef.current = onPaths; }, [onPaths]);
   useEffect(() => { onUnsupportedRef.current = onUnsupported; }, [onUnsupported]);
+
+  useEffect(() => {
+    if (!enabled || !isWails()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void wailsRuntime().then(({ Events }) => {
+      if (disposed) return;
+      unlisten = Events.On("funshell-files-dropped", (event) => {
+        const data = event.data as { targetId: string; paths: string[] };
+        if (data.targetId === targetRef.current?.id && data.paths.length) {
+          setDropActive(false);
+          void onPathsRef.current(data.paths);
+        }
+      });
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }, [enabled, targetRef]);
 
   useEffect(() => {
     if (!enabled || !isTauri()) { setDropActive(false); return; }
@@ -64,6 +82,7 @@ export function useFileDrop<T extends HTMLElement>(targetRef: RefObject<T | null
   const onDrop: DragEventHandler<T> = (event) => {
     event.preventDefault();
     setDropActive(false);
+    if (isWails()) return; // The native event supplies actual Windows paths.
     const paths = filePaths(event.nativeEvent);
     if (paths.length) void onPathsRef.current(paths);
     else onUnsupportedRef.current();
