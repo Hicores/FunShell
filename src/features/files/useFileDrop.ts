@@ -1,16 +1,5 @@
-import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { useEffect, useRef, useState, type DragEventHandler, type RefObject } from "react";
-import { isTauri } from "../../lib/ipc";
 import { isWails, wailsRuntime } from "../../lib/wails";
-
-interface DropPoint { x: number; y: number }
-
-export function pointInsideElement(point: DropPoint, element: HTMLElement, scale = window.devicePixelRatio || 1) {
-  const bounds = element.getBoundingClientRect();
-  const x = point.x / scale;
-  const y = point.y / scale;
-  return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
-}
 
 function filePaths(event: DragEvent) {
   return Array.from(event.dataTransfer?.files ?? [])
@@ -39,28 +28,6 @@ export function useFileDrop<T extends HTMLElement>(targetRef: RefObject<T | null
         }
       });
     });
-    return () => { disposed = true; unlisten?.(); };
-  }, [enabled, targetRef]);
-
-  useEffect(() => {
-    if (!enabled || !isTauri()) { setDropActive(false); return; }
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void getCurrentWebview().onDragDropEvent((event) => {
-      const payload: DragDropEvent = event.payload;
-      if (payload.type === "leave") { setDropActive(false); return; }
-      const target = targetRef.current;
-      const overTarget = Boolean(target && pointInsideElement(payload.position, target));
-      if (payload.type === "drop") {
-        setDropActive(false);
-        if (overTarget && payload.paths.length) void onPathsRef.current(payload.paths);
-      } else {
-        setDropActive(overTarget);
-      }
-    }).then((dispose) => {
-      if (disposed) dispose();
-      else unlisten = dispose;
-    }).catch(() => setDropActive(false));
     return () => { disposed = true; unlisten?.(); };
   }, [enabled, targetRef]);
 

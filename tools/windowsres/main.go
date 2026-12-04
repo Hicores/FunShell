@@ -17,7 +17,7 @@ func main() {
 }
 
 func generate() error {
-	file, err := os.Open("src-tauri/icons/icon.ico")
+	file, err := os.Open("assets/icon.ico")
 	if err != nil {
 		return err
 	}

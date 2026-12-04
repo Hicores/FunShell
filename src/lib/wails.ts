@@ -1,5 +1,5 @@
 // Import lazily: the Wails runtime installs native event handlers at module load.
-// Browser preview and the existing Tauri release must never initialise it.
+// Browser preview must never initialise it.
 export const isWails = () => "_wails" in window;
 
 let runtime: Promise<typeof import("@wailsio/runtime")> | undefined;

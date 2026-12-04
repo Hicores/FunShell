@@ -7,8 +7,7 @@ import { Terminal } from "@xterm/xterm";
 import { ContextMenu } from "../../components/common/ContextMenu";
 import { bindAsyncDisposer } from "../../lib/asyncDisposer";
 import { normalizeCommandText } from "../../lib/commandText";
-import { api, isTauri, onEvent } from "../../lib/ipc";
-import { isWails } from "../../lib/wails";
+import { api, isDesktop, onEvent } from "../../lib/ipc";
 import { useAppStore } from "../../stores/appStore";
 import type { TerminalOutputEvent, WorkspaceTab } from "../../types";
 import { DEFAULT_TERMINAL_FONT_FAMILY, DEFAULT_TERMINAL_SCROLLBACK_LINES, TerminalSettingsDialog } from "./TerminalSettingsDialog";
@@ -119,7 +118,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
 
     if (tab.state === "connecting") {
       terminal.writeln(`\x1b[36m正在连接 ${tab.title}...\x1b[0m`);
-    } else if (!isTauri() && !isWails()) {
+    } else if (!isDesktop()) {
       terminal.writeln("\x1b[36m连接主机...\x1b[0m");
       terminal.writeln("\x1b[32m连接主机成功\x1b[0m");
       terminal.writeln("Last login: Fri Jul 18 09:18:32 2026 from 127.0.0.1");
@@ -281,7 +280,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     setCommand("");
     setHistory((current) => [value, ...current.filter((item) => item !== value)].slice(0, 300));
     setHistoryIndex(null);
-    if (!isTauri() && !isWails()) {
+    if (!isDesktop()) {
       terminalRef.current?.writeln(value);
       terminalRef.current?.writeln(`\x1b[90m[demo] command accepted: ${value}\x1b[0m`);
       terminalRef.current?.write("\x1b[32mroot@gateway-edge-01\x1b[0m:\x1b[34m~\x1b[0m# ");

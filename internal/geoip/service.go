@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	geoassets "funshell/src-tauri/assets/geoip"
+	geoassets "funshell/assets/geoip"
 )
 
 const dataVersion = "ip2region-v3.17.0"

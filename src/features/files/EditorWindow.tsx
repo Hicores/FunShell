@@ -1,7 +1,6 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FileText, LoaderCircle, Save, X } from "lucide-react";
 import { useEffect, useState, useRef } from "react";
-import { api, isTauri } from "../../lib/ipc";
+import { api } from "../../lib/ipc";
 import { applyTheme } from "../../lib/theme";
 import { invokeGo, isWails, wailsRuntime } from "../../lib/wails";
 
@@ -62,7 +61,6 @@ export function EditorWindow({ sessionId, path, serverName }: EditorWindowProps)
     setCloseError(null);
     try {
       if (isWails()) await invokeGo("close_editor_window");
-      else if (isTauri()) await getCurrentWindow().close();
       else window.close();
     } catch (reason) {
       setCloseError(String(reason));

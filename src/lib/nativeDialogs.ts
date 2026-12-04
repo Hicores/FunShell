@@ -1,8 +1,15 @@
-import { open as tauriOpen, type OpenDialogOptions } from "@tauri-apps/plugin-dialog";
 import { isWails, wailsRuntime } from "./wails";
 
+interface OpenDialogOptions {
+  title?: string;
+  directory?: boolean;
+  multiple?: boolean;
+  defaultPath?: string;
+  filters?: { name: string; extensions: string[] }[];
+}
+
 export async function openLocalPath(options: OpenDialogOptions = {}): Promise<string | string[] | null> {
-  if (!isWails()) return tauriOpen(options);
+  if (!isWails()) return null;
   const { Dialogs } = await wailsRuntime();
   const result = await Dialogs.OpenFile({
     Title: options.title,

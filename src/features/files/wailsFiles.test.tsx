@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../lib/ipc";
-import { chooseDownloadPath, chooseUploadFiles } from "../../lib/desktopFiles";
+import { chooseDownloadPath, chooseUploadFiles, revealLocalFile } from "../../lib/desktopFiles";
 import { EditorWindow } from "./EditorWindow";
 import { openRemoteEditorWindow } from "./openEditorWindow";
 import { useFileDrop } from "./useFileDrop";
@@ -21,6 +21,12 @@ beforeEach(() => {
 });
 
 describe("Wails file desktop integration", () => {
+  it("reveals a completed local download through the native Go host", async () => {
+    await revealLocalFile("C:\\downloads\\中文.txt");
+    expect(host.invoke).toHaveBeenCalledWith("reveal_local_file", { path: "C:\\downloads\\中文.txt" });
+    host.invoke.mockRejectedValueOnce(new Error("missing local file"));
+    await expect(revealLocalFile("C:\\missing.txt")).rejects.toThrow("missing local file");
+  });
   it("routes upload/save dialogs and treats cancellation as an empty selection", async () => {
     host.invoke.mockResolvedValueOnce(["C:\\files\\中文.txt"]).mockResolvedValueOnce("C:\\downloads\\中文.txt");
     expect(await chooseUploadFiles()).toEqual(["C:\\files\\中文.txt"]);

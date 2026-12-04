@@ -19,6 +19,7 @@ import (
 	"funshell/internal/desktop"
 	"funshell/internal/portable"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:dist
@@ -26,12 +27,16 @@ var frontend embed.FS
 
 // Bridge is deliberately the only object bound to JavaScript.
 type Bridge struct {
-	service *backend.Service
-	window  *application.WebviewWindow
-	host    *desktopHost
+	service      *backend.Service
+	window       *application.WebviewWindow
+	host         *desktopHost
+	traceStartup bool
 }
 
 func (b *Bridge) Invoke(ctx context.Context, command string, args json.RawMessage) (any, error) {
+	if b.traceStartup {
+		b.host.app.Logger.Info("smoke IPC", "command", command)
+	}
 	if value, handled, err := b.host.invoke(ctx, command, args); handled {
 		return value, err
 	}
@@ -82,8 +87,8 @@ func run() error {
 	}
 	var mainWindow *application.WebviewWindow
 	instanceKey := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(paths.Root))))
-	// The migration host uses its own instance ID so the existing Rust executable
-	// can stay open while Go is verified against an isolated data copy.
+	// Scope single-instance activation to the portable data directory so copies
+	// and isolated acceptance runs never activate the user's running instance.
 	app := application.New(application.Options{
 		Name: "FunShell", Description: "Portable SSH server management workspace",
 		Logger:  logger,
@@ -114,10 +119,12 @@ func run() error {
 	})
 	host := &desktopHost{app: app, main: mainWindow}
 	host.bindDrops()
-	app.RegisterService(application.NewService(&Bridge{service: service, window: mainWindow, host: host}))
+	app.RegisterService(application.NewService(&Bridge{service: service, window: mainWindow, host: host, traceStartup: *smokeReport != ""}))
 	var ready atomic.Bool
 	if *smokeReport != "" {
+		mainWindow.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { logger.Info("smoke native runtime ready") })
 		app.Event.On("funshell-ready", func(*application.CustomEvent) {
+			logger.Info("smoke frontend startup complete")
 			if !ready.CompareAndSwap(false, true) {
 				return
 			}

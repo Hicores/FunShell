@@ -47,7 +47,7 @@ describe("terminal context clipboard actions", () => {
     terminalState.paste.mockClear();
     useAppStore.setState({ toast: null });
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    vi.spyOn(ipc, "isTauri").mockReturnValue(true);
+    vi.spyOn(ipc, "isDesktop").mockReturnValue(true);
     vi.spyOn(ipc, "onEvent").mockResolvedValue(() => {});
     vi.spyOn(api, "resizeTerminal").mockResolvedValue(undefined);
     vi.spyOn(api, "history").mockResolvedValue([]);

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"funshell/internal/desktop"
 	"funshell/internal/remotefiles"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -41,6 +42,14 @@ func (h *desktopHost) bindDrops() {
 }
 func (h *desktopHost) invoke(ctx context.Context, command string, raw json.RawMessage) (any, bool, error) {
 	switch command {
+	case "reveal_local_file":
+		var input struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, true, errors.New("本地路径无效")
+		}
+		return nil, true, desktop.RevealFile(input.Path)
 	case "choose_upload_files":
 		paths, err := h.app.Dialog.OpenFile().AttachToWindow(h.caller(ctx)).SetTitle("选择上传文件").CanChooseFiles(true).CanChooseDirectories(false).PromptForMultipleSelection()
 		return paths, true, err

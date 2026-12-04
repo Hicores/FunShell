@@ -54,7 +54,7 @@ describe("direct terminal command history", () => {
     terminalInput.column = 0;
     useAppStore.setState({ connections: [], toast: null });
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    vi.spyOn(ipc, "isTauri").mockReturnValue(true);
+    vi.spyOn(ipc, "isDesktop").mockReturnValue(true);
     vi.spyOn(ipc, "onEvent").mockResolvedValue(() => {});
     vi.spyOn(api, "getSettings").mockResolvedValue({
       geoipEnabled: true, confirmCloseActiveSessions: true,

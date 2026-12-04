@@ -221,6 +221,17 @@ func TestRustDatabaseCompatibility(t *testing.T) {
 		t.Fatal("Go could not open a copy of the Rust database")
 	}
 	defer s.ServiceShutdown()
+	var integrity string
+	if err := s.db.SQL.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatal("copied database integrity check failed")
+	}
+	var connections, folders int
+	if err := s.db.SQL.QueryRow("SELECT COUNT(*) FROM connections").Scan(&connections); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.SQL.QueryRow("SELECT COUNT(*) FROM folders").Scan(&folders); err != nil {
+		t.Fatal(err)
+	}
 	for _, command := range []string{"list_connections", "list_folders", "list_keys", "list_proxies", "list_routes", "list_tunnel_profiles", "list_command_history", "list_command_presets", "list_transfer_history"} {
 		call(t, s, command, nil)
 	}
@@ -235,6 +246,7 @@ func TestRustDatabaseCompatibility(t *testing.T) {
 		}
 		clear(plaintext)
 	}
+	t.Logf("Offline copy verified: %d connections, %d folders, %d decryptable credentials", connections, folders, len(rows))
 	// The settings file is deliberately supplied separately, never inferred from a live directory.
 	if settingsPath := os.Getenv("FUNSHELL_COMPAT_SETTINGS"); settingsPath != "" {
 		settingsData, err := os.ReadFile(settingsPath)

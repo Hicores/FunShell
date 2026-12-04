@@ -1,6 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
 import { normalizeCommandText } from "./commandText";
-import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { invokeGo, isWails, wailsRuntime } from "./wails";
 import {
   mockConnections,
@@ -39,8 +37,9 @@ import type {
   GeoIpInfo,
 } from "../types";
 
-export const isTauri = () => "__TAURI_INTERNALS__" in window;
-export const isDesktop = () => isTauri() || isWails();
+export const isDesktop = () => isWails();
+type EventCallback<T> = (event: { event: string; id: number; payload: T }) => void;
+type UnlistenFn = () => void;
 export const fullCapabilities: BackendCapabilities = { ssh: true, monitor: true, files: true, tunnels: true, sshCompression: true };
 
 const terminalWrites = new Map<string, Promise<void>>();
@@ -103,7 +102,6 @@ function recordMockHistory(connectionId: string | null, command: string) {
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isWails()) return invokeGo<T>(command, args);
-  if (isTauri()) return invoke<T>(command, args);
   return mockCall(command, args) as T;
 }
 
@@ -330,8 +328,7 @@ export async function onEvent<T>(name: string, callback: EventCallback<T>): Prom
     const { Events } = await wailsRuntime();
     return Events.On(name, (event) => callback({ event: name, id: 0, payload: event.data as T }));
   }
-  if (!isTauri()) return () => undefined;
-  return listen(name, callback);
+  return () => undefined;
 }
 
 export const api = {

@@ -18,7 +18,7 @@ try {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw "Frontend asset build failed" }
     }
-    $unformatted = @(gofmt -l main_windows.go desktop_host_windows.go smoke_windows.go internal tools src-tauri/assets/geoip/assets.go)
+    $unformatted = @(gofmt -l main_windows.go desktop_host_windows.go smoke_windows.go internal tools assets/geoip/assets.go)
     if ($LASTEXITCODE -ne 0 -or $unformatted.Count -gt 0) { throw "Go formatting check failed: $unformatted" }
     go test ./...
     if ($LASTEXITCODE -ne 0) { throw "Go tests failed" }

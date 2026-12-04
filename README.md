@@ -1,8 +1,6 @@
 # FunShell
 
-FunShell 是使用 Rust、Tauri 2、React 19 和 TypeScript 构建的便携式 SSH 服务器管理工具,界面参考的 FinalShell。
-
-项目正在逐步重写为 **Go + Wails v3**，复用现有 React 界面。当前完整功能仍使用 Rust 版；Go 版先迁移桌面通信、便携存储、连接配置、密钥、历史记录和保险库，SSH 与后续功能按阶段推进。进度、备份和兼容性验证见 [Go 迁移记录](docs/go-migration.md)。
+FunShell 是使用 **Go、Wails v3、React 19 和 TypeScript** 构建的 Windows x64 便携式 SSH 服务器管理工具，界面参考 FinalShell。
 
 主要功能包括连接与目录管理、密码/私钥认证、TOFU 主机指纹、ANSI 交互终端、命令历史与预设、SFTP 文件管理、Linux 资源监控、进程与网络分析、路由追踪、代理/跳板择优和本地/远端/SOCKS5 隧道。
 
@@ -18,25 +16,27 @@ FunShell 是使用 Rust、Tauri 2、React 19 和 TypeScript 构建的便携式 S
 
 ## 开发
 
+构建需要 Go 1.26 或更新版本、Node.js 22.12+ 和 WebView2 Evergreen Runtime，无需 Rust、Wails CLI 或 C/C++ 编译器。
+
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
 Vite 演示模式使用内置 IPC 模拟数据。运行完整桌面程序使用：
 
 ```powershell
-npm run tauri dev
+npm run desktop
 ```
+
+`npm run desktop` 构建 Go 桌面程序并使用隔离的 `.dev-data`，不打开 `dest` 的现有数据库。修改代码后重新运行即可验证；`npm run dev` 提供浏览器界面热更新。
 
 ## 验证
 
 ```powershell
 npm test
-npm run build
-cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml
+powershell -ExecutionPolicy Bypass -File scripts/test-go.ps1
+powershell -ExecutionPolicy Bypass -File scripts/test-go-ui.ps1 -Repeat 3
 npm audit
 ```
 
@@ -52,20 +52,13 @@ powershell -ExecutionPolicy Bypass -File scripts/test-fixtures.ps1
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 ```
 
-发布结果为 `dest/FunShell.exe`。首次运行会在可执行文件旁创建 `config/funshell.db`、`config/settings.json`、`downloads`、`logs` 和 `temp`；重新发布只覆盖主程序，不会清理这些数据。
+默认脚本构建 Go/Wails，生成 `build/release/FunShell.exe` 并发布到 `dest/FunShell.exe`，同时提供许可证和便携部署说明。也可执行 `npm run release`；旧的 `scripts/build-go.ps1` 是同一流程的兼容入口。
 
-### Go 迁移版（Windows x64）
+运行发布包只需要 Windows 10/11 x64 和 WebView2，不需要 Go 或 Node.js。首次运行会在程序旁创建 `config/funshell.db`、`config/settings.json`、`downloads`、`logs` 和 `temp`；重新构建不会清理这些数据。如果运行中的程序锁住 `dest/FunShell.exe`，编译结果仍保留在 `build/release`，关闭程序后再更换。
 
-需要 Go 1.26 或更新版本、Node.js 和 WebView2。无需安装 Wails CLI 或 C/C++ 编译器：
+升级旧版前先完整备份并在目录副本验收，详见 [便携部署与回退](docs/portable-release.md)。Go 可读取现有数据库、设置和保险库格式；跨 Windows 用户迁移时 DPAPI 自动解锁受用户绑定限制。Go 目前不支持 SSH 压缩，保存的压缩偏好会保留并显示提示。
 
-```powershell
-npm ci
-powershell -ExecutionPolicy Bypass -File scripts/build-go.ps1
-powershell -ExecutionPolicy Bypass -File scripts/test-go.ps1
-powershell -ExecutionPolicy Bypass -File scripts/test-go-ui.ps1
-```
-
-生成 `dest-go/FunShell.exe`，数据默认保存在该程序旁边，与现有 `dest` 目录分开。Go 版当前可管理配置和保险库，尚不能建立 SSH 会话。已移植的命令调用真实 Go 后端，未移植的命令明确报错；浏览器中的 Vite 演示模式继续使用模拟数据。
+迁移验收、源码/数据备份见 [Go 迁移记录](docs/go-migration.md)，旧 Rust/Tauri 源码恢复位置见 [旧版归档](docs/legacy-tauri.md)。旧 `dest-go` 和 `src-tauri/target` 是历史迁移产物，不参与当前构建。
 
 ## 许可证
 

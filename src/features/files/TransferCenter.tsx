@@ -1,8 +1,8 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ListChecks } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconButton } from "../../components/common/IconButton";
-import { api, isTauri } from "../../lib/ipc";
+import { api, isDesktop } from "../../lib/ipc";
+import { revealLocalFile } from "../../lib/desktopFiles";
 import { useAppStore } from "../../stores/appStore";
 import type { TransferProgressEvent } from "../../types";
 import { TransferPanel } from "./TransferPanel";
@@ -44,12 +44,12 @@ export function TransferCenter() {
   };
 
   const reveal = async (task: TransferProgressEvent) => {
-    if (!isTauri()) {
+    if (!isDesktop()) {
       notify(`演示模式：打开 ${task.destination} 所在文件夹`);
       return;
     }
     try {
-      await revealItemInDir(task.destination);
+      await revealLocalFile(task.destination);
     } catch (error) {
       notify(String(error));
     }
