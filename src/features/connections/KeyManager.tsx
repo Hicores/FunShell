@@ -1,8 +1,8 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openLocalPath as openDialog } from "../../lib/nativeDialogs";
 import { FileKey, FolderOpen, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Modal } from "../../components/common/Modal";
-import { api, isTauri } from "../../lib/ipc";
+import { api, isDesktop } from "../../lib/ipc";
 import { useAppStore } from "../../stores/appStore";
 
 function keyNameFromPath(path: string) {
@@ -32,7 +32,7 @@ export function KeyManager() {
 
   const importKey = async () => {
     try {
-      if (selectedFilePath && isTauri()) await api.importKeyFile(name, selectedFilePath, passphrase || undefined);
+      if (selectedFilePath && isDesktop()) await api.importKeyFile(name, selectedFilePath, passphrase || undefined);
       else await api.importKey(name, privateKey, passphrase || undefined);
       closeImport();
       await refresh();
@@ -50,7 +50,7 @@ export function KeyManager() {
   };
 
   const choosePrivateKeyFile = async () => {
-    if (!isTauri()) {
+    if (!isDesktop()) {
       browserFileRef.current?.click();
       return;
     }

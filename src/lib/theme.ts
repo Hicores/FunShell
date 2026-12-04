@@ -1,6 +1,7 @@
 import { getCurrentWindow, type Theme } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 import { isTauri } from "./ipc";
+import { invokeGo, isWails } from "./wails";
 import type { ThemeMode } from "../types";
 
 export type ResolvedTheme = "light" | "dark";
@@ -28,6 +29,14 @@ function paint(resolved: ResolvedTheme) {
 // The webview paints immediately from matchMedia, but the native title bar only follows the
 // requested theme, so manual overrides are pushed to the window; "system" resets it to null.
 async function syncNativeTheme(theme: Theme | null) {
+  if (isWails()) {
+    try {
+      await invokeGo("set_window_theme", { theme: theme ?? systemTheme() });
+    } catch (error) {
+      console.warn("无法同步窗口主题", error);
+    }
+    return;
+  }
   if (!isTauri()) return;
   try {
     await getCurrentWindow().setTheme(theme);

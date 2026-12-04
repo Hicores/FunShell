@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { api, isTauri } from "../lib/ipc";
+import { api, isDesktop } from "../lib/ipc";
+import { reportFrontendReady } from "../lib/wails";
 import { mockSnapshot } from "../lib/mock";
 import type {
   ConnectionFolder,
@@ -119,6 +120,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         theme: settings.theme,
         initialized: true,
       });
+      await reportFrontendReady();
     } catch (error) {
       set({ toast: String(error), initialized: true });
     } finally {
@@ -187,7 +189,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         tabs: state.tabs.map((tab) => tab.id === pendingTab.id ? { ...tab, sessionId: session.id, state: session.state } : tab),
         toast: `已连接 ${connection.name}`,
       }));
-      if (!isTauri()) set((state) => ({ snapshots: { ...state.snapshots, [session.id]: mockSnapshot } }));
+      if (!isDesktop()) set((state) => ({ snapshots: { ...state.snapshots, [session.id]: mockSnapshot } }));
       emitTerminalStatus(pendingTab.id, "connected", "连接成功");
     } catch (error) {
       if (!get().tabs.some((tab) => tab.id === pendingTab.id)) {
@@ -223,7 +225,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       set((current) => {
         const snapshots = { ...current.snapshots };
         delete snapshots[sessionId];
-        if (!isTauri()) snapshots[session.id] = mockSnapshot;
+        if (!isDesktop()) snapshots[session.id] = mockSnapshot;
         return {
           sessions: [...current.sessions.filter((item) => item.id !== sessionId), session],
           tabs: current.tabs.map((tab) => tab.sessionId === sessionId ? { ...tab, sessionId: session.id, state: session.state } : tab),

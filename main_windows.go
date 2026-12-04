@@ -1,0 +1,141 @@
+package main
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"funshell/internal/backend"
+	"funshell/internal/desktop"
+	"funshell/internal/portable"
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+//go:embed all:dist
+var frontend embed.FS
+
+// Bridge is deliberately the only object bound to JavaScript.
+type Bridge struct {
+	service *backend.Service
+	window  *application.WebviewWindow
+}
+
+func (b *Bridge) Invoke(command string, args json.RawMessage) (any, error) {
+	if command == "set_window_theme" {
+		var input struct {
+			Theme string `json:"theme"`
+		}
+		if err := json.Unmarshal(args, &input); err != nil || (input.Theme != "light" && input.Theme != "dark") {
+			return nil, fmt.Errorf("无效的窗口主题")
+		}
+		return nil, desktop.SetTheme(uintptr(b.window.NativeWindow()), input.Theme == "dark")
+	}
+	return b.service.Invoke(command, args)
+}
+
+func (b *Bridge) ServiceShutdown() error { return b.service.ServiceShutdown() }
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	dataDirectory := flag.String("data-dir", "", "Optional explicit portable data directory (default: executable directory)")
+	smokeReport := flag.String("smoke-ui", "", "Write a readiness report and exit after the real WebView/frontend/backend round trip")
+	flag.Parse()
+	var paths portable.Paths
+	var err error
+	if *dataDirectory == "" {
+		paths, err = portable.Discover()
+	} else {
+		paths, err = portable.At(*dataDirectory)
+	}
+	if err != nil {
+		return err
+	}
+	logfile, err := os.OpenFile(filepath.Join(paths.Logs, "funshell-go.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer logfile.Close()
+	logger := slog.New(slog.NewTextHandler(logfile, nil))
+	assets, err := fs.Sub(frontend, "dist")
+	if err != nil {
+		return err
+	}
+	var mainWindow *application.WebviewWindow
+	instanceKey := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(paths.Root))))
+	// The migration host uses its own instance ID so the existing Rust executable
+	// can stay open while Go is verified against an isolated data copy.
+	app := application.New(application.Options{
+		Name: "FunShell", Description: "Portable SSH server management workspace",
+		Logger:  logger,
+		Assets:  application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(paths.Temporary, "webview")},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: fmt.Sprintf("com.funshell.go.%x", instanceKey[:16]),
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if mainWindow != nil {
+					mainWindow.Restore()
+					mainWindow.Show()
+					mainWindow.Focus()
+					desktop.Activate(uintptr(mainWindow.NativeWindow()))
+				}
+			},
+		},
+	})
+	service, err := backend.Open(paths)
+	if err != nil {
+		return err
+	}
+	defer service.ServiceShutdown()
+	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "main", Title: "FunShell", Width: 1440, Height: 900, MinWidth: 1000, MinHeight: 640,
+		URL: "/", BackgroundColour: application.NewRGB(245, 247, 250),
+		Windows: application.WindowsWindow{Theme: application.Light},
+	})
+	app.RegisterService(application.NewService(&Bridge{service: service, window: mainWindow}))
+	var ready atomic.Bool
+	if *smokeReport != "" {
+		app.Event.On("funshell-ready", func(*application.CustomEvent) {
+			if !ready.CompareAndSwap(false, true) {
+				return
+			}
+			report, _ := json.MarshalIndent(map[string]any{"ready": true, "runtime": "wails", "backend": "go", "at": time.Now().UTC().Format(time.RFC3339)}, "", "  ")
+			if err := os.WriteFile(*smokeReport, report, 0600); err != nil {
+				logger.Error("smoke report failed", "error", err)
+				ready.Store(false)
+			}
+			app.Quit()
+		})
+		go func() {
+			select {
+			case <-time.After(40 * time.Second):
+				if !ready.Load() {
+					logger.Error("frontend readiness timeout")
+					app.Quit()
+				}
+			case <-app.Context().Done():
+			}
+		}()
+	}
+	if err := app.Run(); err != nil {
+		return err
+	}
+	if *smokeReport != "" && !ready.Load() {
+		return fmt.Errorf("Go UI readiness check failed; see %s", logfile.Name())
+	}
+	return nil
+}

@@ -2,6 +2,9 @@ node_modules/
 dist/
 src-tauri/target/
 dest/
+dest-go/
+build/
+funshell_windows_amd64.syso
 .dev-data/
 coverage/
 *.log
@@ -9,4 +12,3 @@ coverage/
 .vscode/
 Thumbs.db
 Desktop.ini
-

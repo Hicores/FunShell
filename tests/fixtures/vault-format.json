@@ -1,0 +1,8 @@
+{
+  "password": "FunShell compatibility test",
+  "saltHex": "30313233343536373839616263646566",
+  "derivedKeyHex": "15c75bc99e5c595838e7fe143f004eb1cf06fa2022a4e67e737140d8e1264aa8",
+  "nonceHex": "303132333435363738396162",
+  "plaintext": "synthetic portable value",
+  "ciphertextHex": "9818acd5ec836f7bb1132c1ff430b6e0abc80e582a87919c12ff7e545539beb4d4e7a2a07eaea9ad"
+}

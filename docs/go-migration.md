@@ -1,0 +1,53 @@
+# Go migration
+
+## Goal
+
+Replace the Rust/Tauri host and every backend feature with Go/Wails, retaining the React/TypeScript/xterm frontend, Windows x64 portable distribution, executable-adjacent data, and compatibility with existing SQLite databases and encrypted credentials.
+
+## Backup
+
+- Pre-migration commit: `681a8ea`.
+- Backup: `Z:\Project\MyProject\FunShell-backups\FunShell-before-go-20261204-194929`.
+- Source, Git history, ignored portable configuration, and the previous executable are included. Reproducible `node_modules` and `src-tauri/target` caches are excluded.
+- `BACKUP-MANIFEST.json` contains SHA-256 hashes. The live database was captured using SQLite's online backup API and passed `PRAGMA integrity_check`.
+- The pre-existing deletion of `tests/fixtures/keys/id_ed25519` is preserved and excluded from migration commits.
+
+## Steps
+
+- [x] Go/Wails desktop host, IPC adapter, portable paths/settings, SQLite compatibility, and Windows credential vault.
+- [ ] SSH terminal, host-key confirmation, password/key authentication, reconnect cancellation, proxies/jump hosts, sudo, and three-transport mode.
+- [ ] SFTP browsing/editing, directory operations, archives, pipelined transfers, cancellation, and history.
+- [ ] Server/process/socket monitoring, network rate history, traceroute, and bundled IPv4/IPv6 GeoIP.
+- [ ] Local/remote/dynamic tunnels, lifecycle cleanup, and multi-distribution integration tests.
+- [ ] Make Go the default release, verify existing portable data on a copy, document deployment, and retire the Rust build from the active source tree.
+
+## Transition rules
+
+- Keep the Rust release usable until Go has feature parity. The explicit Go build writes `dest-go/FunShell.exe`; it does not replace the running Rust executable or automatically open the user's live database.
+- Preserve the existing IPC command names and camelCase DTOs, with a host adapter selecting Wails, Tauri, or browser preview. A Go command that has not been ported must reject explicitly; it must never fall through to browser demo data.
+- Store all secrets exclusively in the backend. Preserve DPAPI blobs, AES-256-GCM ciphertext format, Argon2id parameters, legacy master-key upgrade, and host-key trust checks.
+- Use pure-Go SQLite to keep the Windows Go build independent of C/C++ toolchains. Go caches remain outside the repository.
+- Each milestone must produce a reviewable commit and a tested Windows executable. The existing Rust release workflow remains applicable while it is the default.
+
+## Build
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-go.ps1` for Go and `scripts/build.ps1` for the existing Rust release. Both build the shared frontend. When the Rust release has just built the same frontend, `build-go.ps1 -SkipFrontend` can reuse it. Go builds explicitly target Windows amd64 with CGO disabled, and generate the existing icon and a PerMonitorV2/Common Controls manifest without an external resource compiler.
+
+Run `scripts/test-go.ps1` for Go formatting, tests, and vet, and `scripts/test-go-ui.ps1` for native WebView startup against fresh temporary data. Add `-CompatibilityBackup <backup-directory>` to `test-go.ps1` to test an offline Rust database/settings snapshot; the test operates on temporary copies and never logs credential plaintext.
+
+## Milestone verification
+
+Milestone 1 completed on 2026-12-04:
+
+- Go/Wails loads the existing React UI and executes the startup queries through the real Go IPC binding. Browser preview and the Tauri release retain their own adapters; unknown Go commands reject explicitly.
+- Portable paths/settings, field-specific atomic settings saves, schema-v4 SQLite migrations, connection/folder/proxy/route configuration, command history/presets, saved tunnel profiles, and transfer history are implemented. Runtime tunnels and transfers are still pending.
+- Ed25519/RSA key generation/import and the native private-key picker are implemented. Private keys and passwords remain encrypted in backend storage; frontend DTOs contain only metadata and secret IDs.
+- DPAPI, random master vault keys, Argon2id/AES-256-GCM, automatic unlock, manual lock/unlock, rebinding, legacy direct-derived-key upgrade, and atomic mode changes are implemented. The fixed synthetic crypto vector is checked by both Rust and Go.
+- A temporary copy of the pre-migration database loaded all 27 connections and 5 folders; Go successfully decrypted all 18 existing encrypted credentials. No changes were applied to the source snapshot or the running application's database.
+- All 173 frontend tests passed; Go tests and vet passed, including the opt-in Rust-data compatibility test. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --test vault_compatibility` passed.
+- Both Windows release builds passed. The Rust executable remains at `src-tauri/target/release/funshell.exe` / `dest/FunShell.exe`. The Go executable is `dest-go/FunShell.exe` (16,038,400 bytes at this milestone).
+- `test-go-ui.ps1` passed against the actual Go release: native WebView -> React startup -> Go/SQLite -> frontend readiness event -> clean exit.
+- Observed Go build time: 6.9 seconds for the first production build with frontend assets already built and Go dependencies/test cache available; 2.8 seconds for a subsequent complete script invocation including TypeScript/Vite. This is a partial backend with warm caches, not a full-feature or cold-cache comparison against Rust.
+- `npm audit` reports 9 existing findings in the unchanged frontend development-tool dependency chain. Adding the pinned Wails runtime changed no existing package versions.
+
+Next milestone: SSH session management and terminal transport. Go cannot connect to servers yet. File-manager native drag/drop, independent editor windows, monitoring, GeoIP, and tunnel execution remain scheduled after the SSH foundation. Keep using the Rust executable for the complete application until these steps pass their acceptance tests.

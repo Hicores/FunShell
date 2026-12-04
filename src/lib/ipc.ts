@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { normalizeCommandText } from "./commandText";
 import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
+import { invokeGo, isWails, wailsRuntime } from "./wails";
 import {
   mockConnections,
   mockFolders,
@@ -38,6 +39,7 @@ import type {
 } from "../types";
 
 export const isTauri = () => "__TAURI_INTERNALS__" in window;
+export const isDesktop = () => isTauri() || isWails();
 
 const mockHistory: CommandHistoryEntry[] = [];
 const mockTransferHistory: TransferProgressEvent[] = [];
@@ -89,6 +91,7 @@ function recordMockHistory(connectionId: string | null, command: string) {
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (isWails()) return invokeGo<T>(command, args);
   if (isTauri()) return invoke<T>(command, args);
   return mockCall(command, args) as T;
 }
@@ -312,6 +315,10 @@ function mockCall(command: string, args?: Record<string, unknown>): unknown {
 }
 
 export async function onEvent<T>(name: string, callback: EventCallback<T>): Promise<UnlistenFn> {
+  if (isWails()) {
+    const { Events } = await wailsRuntime();
+    return Events.On(name, (event) => callback({ event: name, id: 0, payload: event.data as T }));
+  }
   if (!isTauri()) return () => undefined;
   return listen(name, callback);
 }
