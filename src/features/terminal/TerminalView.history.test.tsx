@@ -72,6 +72,16 @@ describe("direct terminal command history", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it("activates buffered output only after the subscription is ready", async () => {
+    let ready!: (dispose: () => void) => void;
+    vi.mocked(ipc.onEvent).mockReturnValueOnce(new Promise((resolve) => { ready = resolve; }));
+    const activate = vi.spyOn(api, "activateTerminal").mockResolvedValue(undefined);
+    render(<TerminalView tab={tab} active />);
+    expect(activate).not.toHaveBeenCalled();
+    await act(async () => ready(() => {}));
+    expect(activate).toHaveBeenCalledExactlyOnceWith(tab.sessionId);
+  });
+
   it("saves direct keystrokes after Enter and refreshes both history views", async () => {
     render(<><TerminalView tab={tab} active /><CommandPanel tab={tab} /></>);
     await screen.findByText("尚无命令历史");

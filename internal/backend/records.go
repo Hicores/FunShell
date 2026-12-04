@@ -6,9 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
-
-	"funshell/internal/persistence"
 )
 
 type presetInput struct {
@@ -113,19 +112,30 @@ func (s *Service) recordHistory(connectionID *string, command string) error {
 		return nil
 	}
 	return s.db.Transaction(func(tx *sql.Tx) error {
+		// Windows can report the same clock tick for consecutive commands. Keep
+		// recency strictly increasing even when a repeated command keeps its UUID.
+		var latest sql.NullString
+		if err := tx.QueryRow("SELECT MAX(executed_at) FROM command_history").Scan(&latest); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if previous, err := time.Parse(time.RFC3339Nano, latest.String); err == nil && !now.After(previous) {
+			now = previous.Add(time.Nanosecond)
+		}
+		executedAt := now.Format("2006-01-02T15:04:05.000000000Z")
 		var existing string
 		err := tx.QueryRow("SELECT id FROM command_history WHERE connection_id IS ? AND command=? ORDER BY executed_at DESC,id DESC LIMIT 1", connectionID, command).Scan(&existing)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if existing != "" {
-			if _, err := tx.Exec("UPDATE command_history SET executed_at=? WHERE id=?", persistence.Now(), existing); err != nil {
+			if _, err := tx.Exec("UPDATE command_history SET executed_at=? WHERE id=?", executedAt, existing); err != nil {
 				return err
 			}
 			_, err = tx.Exec("DELETE FROM command_history WHERE connection_id IS ? AND command=? AND id<>?", connectionID, command, existing)
 			return err
 		}
-		if _, err := tx.Exec("INSERT INTO command_history(id,connection_id,command,favorite,executed_at) VALUES(?,?,?,0,?)", idOrNew(""), connectionID, command, persistence.Now()); err != nil {
+		if _, err := tx.Exec("INSERT INTO command_history(id,connection_id,command,favorite,executed_at) VALUES(?,?,?,0,?)", idOrNew(""), connectionID, command, executedAt); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`DELETE FROM command_history WHERE favorite=0 AND id IN (

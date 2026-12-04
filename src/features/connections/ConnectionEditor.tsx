@@ -37,6 +37,7 @@ export function ConnectionEditor() {
   const refresh = useAppStore((state) => state.refreshConnections);
   const notify = useAppStore((state) => state.notify);
   const openKeyManager = useAppStore((state) => state.openKeyManager);
+  const sshCompression = useAppStore((state) => state.capabilities.sshCompression);
   const [section, setSection] = useState<"general" | "terminal" | "route">("general");
   const [form, setForm] = useState<SaveConnectionInput>(createBlank());
 
@@ -107,6 +108,7 @@ export function ConnectionEditor() {
                 <label className="checkbox-line"><input type="checkbox" checked={form.autoReconnect} onChange={(event) => update("autoReconnect", event.target.checked)} />断线自动重连</label>
                 <label>最大重连次数（0 为无限）<input type="number" min={0} disabled={!form.autoReconnect} value={form.maxReconnectAttempts} onChange={(event) => update("maxReconnectAttempts", Math.max(0, Math.trunc(Number(event.target.value) || 0)))} /></label>
                 <label className="checkbox-line"><input type="checkbox" checked={form.compression} onChange={(event) => update("compression", event.target.checked)} />启用 SSH 压缩</label>
+                {!sshCompression && <span className="wide">当前版本暂不支持 SSH 压缩，连接将使用未压缩传输。</span>}
                 <label className="checkbox-line wide"><input type="checkbox" checked={form.multiConnectionMode} onChange={(event) => update("multiConnectionMode", event.target.checked)} />多连接模式（终端 / 监控 / 文件）</label>
               </div>
             </fieldset>

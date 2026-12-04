@@ -56,6 +56,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
   const connectionIdRef = useRef(tab.connectionId);
   const stateRef = useRef(tab.state);
   const terminalRef = useRef<Terminal | null>(null);
+  const outputReadyRef = useRef<Promise<void>>(Promise.resolve());
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const [command, setCommand] = useState("");
@@ -134,7 +135,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
           .then(() => window.dispatchEvent(new CustomEvent("funshell-command-executed", { detail: { sessionId } })))
           .catch((error) => notify(`保存命令历史失败: ${String(error)}`));
       });
-      void api.terminalInput(sessionId, encodeBase64(data));
+      void api.terminalInput(sessionId, encodeBase64(data)).catch((error) => { if (stateRef.current === "connected") notify(String(error)); });
     });
     const resize = terminal.onResize(({ cols, rows }) => {
       if (stateRef.current === "connected") void api.resizeTerminal(sessionIdRef.current, cols, rows);
@@ -145,9 +146,11 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     });
     observer.observe(hostRef.current);
 
-    const disposeOutput = bindAsyncDisposer(onEvent<TerminalOutputEvent>("terminal-output", (event) => {
+    const outputSubscription = onEvent<TerminalOutputEvent>("terminal-output", (event) => {
       if (event.payload.sessionId === sessionIdRef.current) historyCapture.output(decodeBase64(event.payload.dataBase64));
-    }));
+    });
+    outputReadyRef.current = outputSubscription.then(() => undefined);
+    const disposeOutput = bindAsyncDisposer(outputSubscription);
 
     return () => {
       ++contextRequestRef.current;
@@ -161,6 +164,15 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
       terminalRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (tab.state === "connecting" || tab.state === "error") return;
+    let active = true;
+    void outputReadyRef.current.then(async () => {
+      if (active) await api.activateTerminal(tab.sessionId);
+    }).catch((error) => { if (active) notify(String(error)); });
+    return () => { active = false; };
+  }, [tab.sessionId, tab.state, notify]);
 
   const applyTerminalSettings = (fontFamily: string, fontSize: number, scrollbackLines: number) => {
     setTerminalFontFamily(fontFamily);
@@ -274,8 +286,10 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
       terminalRef.current?.writeln(`\x1b[90m[demo] command accepted: ${value}\x1b[0m`);
       terminalRef.current?.write("\x1b[32mroot@gateway-edge-01\x1b[0m:\x1b[34m~\x1b[0m# ");
     }
-    await api.terminalCommand(sessionIdRef.current, value);
-    window.dispatchEvent(new CustomEvent("funshell-command-executed", { detail: { sessionId: sessionIdRef.current } }));
+    try {
+      await api.terminalCommand(sessionIdRef.current, value);
+      window.dispatchEvent(new CustomEvent("funshell-command-executed", { detail: { sessionId: sessionIdRef.current } }));
+    } catch (error) { notify(String(error)); }
   };
 
   const closeTerminalContextMenu = () => {

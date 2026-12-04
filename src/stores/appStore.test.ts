@@ -91,4 +91,50 @@ describe("appStore tab lifecycle", () => {
     expect(reconnected).toBe(false);
     expect(useAppStore.getState().tabs[0].state).toBe("error");
   });
+
+  it("cancels the preallocated replacement when closed during reconnect", async () => {
+    const connection = mockConnections[0];
+    const terminal = { id: "stable-tab", sessionId: "old-session", connectionId: connection.id, title: connection.name, kind: "terminal" as const, state: "disconnected" as const };
+    useAppStore.setState({ connections: mockConnections, sessions: [], tabs: [terminal], activeTabId: terminal.id, snapshots: {} });
+    const disconnect = vi.spyOn(api, "disconnectSession").mockResolvedValue(undefined);
+    let resolveConnect!: (session: SessionDescriptor) => void;
+    const connect = vi.spyOn(api, "connectSession").mockImplementation(() => new Promise((resolve) => { resolveConnect = resolve; }));
+    const reconnecting = useAppStore.getState().reconnect(terminal.sessionId);
+    await vi.waitFor(() => expect(connect).toHaveBeenCalled());
+    const pending = useAppStore.getState().tabs[0];
+    expect(pending.id).toBe(terminal.id);
+    expect(pending.sessionId).not.toBe(terminal.sessionId);
+    expect(connect).toHaveBeenCalledWith(connection.id, 120, 32, pending.sessionId);
+    await useAppStore.getState().closeTab(pending.id);
+    expect(disconnect).toHaveBeenCalledWith(pending.sessionId);
+    resolveConnect({ id: pending.sessionId, connectionId: connection.id, title: connection.name, state: "connected" });
+    expect(await reconnecting).toBe(false);
+    expect(useAppStore.getState().tabs).toEqual([]);
+    expect(useAppStore.getState().sessions).toEqual([]);
+  });
+
+  it("disconnects when the last remaining tool tab closes", async () => {
+    const tab = { id: "tool-only", sessionId: "tool-session", connectionId: mockConnections[0].id, title: "Processes", kind: "processes" as const, state: "connected" as const };
+    useAppStore.setState({ tabs: [tab], activeTabId: tab.id, sessions: [], snapshots: {} });
+    const disconnect = vi.spyOn(api, "disconnectSession").mockResolvedValue(undefined);
+    await useAppStore.getState().closeTab(tab.id);
+    expect(disconnect).toHaveBeenCalledWith(tab.sessionId);
+  });
+
+  it("confirms both the jump and destination host keys before completing a connection", async () => {
+    const connection = mockConnections[0];
+    useAppStore.setState({ connections: mockConnections, sessions: [], tabs: [], activeTabId: null, snapshots: {} });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const trust = vi.spyOn(api, "trustHost").mockResolvedValue(undefined);
+    const connect = vi.spyOn(api, "connectSession")
+      .mockRejectedValueOnce(new Error("HOST_KEY_REQUIRED|jump.test|22|ssh-ed25519|SHA256:jump"))
+      .mockRejectedValueOnce(new Error("HOST_KEY_REQUIRED|destination.test|22|ssh-ed25519|SHA256:destination"))
+      .mockImplementation(async (_id, _cols, _rows, requestedId) => ({ id: requestedId!, connectionId: connection.id, title: connection.name, state: "connected" }));
+    await useAppStore.getState().connect(connection);
+    expect(connect).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(trust).toHaveBeenNthCalledWith(1, "jump.test", 22, "ssh-ed25519", "SHA256:jump");
+    expect(trust).toHaveBeenNthCalledWith(2, "destination.test", 22, "ssh-ed25519", "SHA256:destination");
+    expect(useAppStore.getState().tabs[0].state).toBe("connected");
+  });
 });

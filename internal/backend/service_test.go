@@ -1,15 +1,65 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"funshell/internal/persistence"
 	"funshell/internal/portable"
 )
+
+func TestPendingSSHDoesNotBlockSettingsDisconnectOrShutdown(t *testing.T) {
+	s := testService(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	profile := call(t, s, "save_connection", map[string]any{"input": map[string]any{
+		"name": "Waiting", "host": "127.0.0.1", "port": listener.Addr().(*net.TCPAddr).Port, "username": "test", "authMethod": "password", "password": "synthetic", "connectTimeoutSeconds": 30,
+	}}).(persistence.Row)
+	request, _ := json.Marshal(map[string]any{"connectionId": profile["id"], "requestedSessionId": "pending"})
+	done := make(chan error, 1)
+	go func() { _, err := s.InvokeContext(context.Background(), "connect_session", request); done <- err }()
+	select {
+	case socket := <-accepted:
+		defer socket.Close()
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSH handshake did not start")
+	}
+	settingsDone := make(chan struct{})
+	go func() { _, _ = s.Invoke("get_settings", nil); close(settingsDone) }()
+	select {
+	case <-settingsDone:
+	case <-time.After(time.Second):
+		t.Fatal("SSH handshake held the configuration lock")
+	}
+	call(t, s, "disconnect_session", map[string]any{"sessionId": "pending"})
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled SSH connected")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not cancel the handshake")
+	}
+	if err := s.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func testService(t *testing.T) *Service {
 	t.Helper()
@@ -97,7 +147,7 @@ func TestHistoryDeduplicatesMultilineCommandsAndKeepsFavorites(t *testing.T) {
 	call(t, s, "record_command_history", map[string]any{"connectionId": "a", "command": "printf a\nprintf b"})
 	all := call(t, s, "list_command_history", nil).([]persistence.Row)
 	if len(all) != 2 || all[0]["id"] != first["id"] || all[0]["favorite"] != true || all[0]["command"] != "printf a\nprintf b" {
-		t.Fatal("history lost multiline content, identity, favorite, or recency")
+		t.Fatalf("history lost multiline content, identity, favorite, or recency: first=%v, history=%v", first, all)
 	}
 	call(t, s, "clear_command_history", nil)
 	if len(call(t, s, "list_command_history", nil).([]persistence.Row)) != 1 {
@@ -139,7 +189,7 @@ func TestStartupQueriesReturnArraysAndUnsupportedCommandsReject(t *testing.T) {
 			t.Fatalf("%s did not return an empty array", command)
 		}
 	}
-	if _, err := s.Invoke("connect_session", json.RawMessage(`{"connectionId":"test"}`)); err == nil || !strings.Contains(err.Error(), "尚未迁移") {
+	if _, err := s.Invoke("list_remote_files", json.RawMessage(`{"sessionId":"test","path":"/"}`)); err == nil || !strings.Contains(err.Error(), "尚未迁移") {
 		t.Fatal("unported command did not explicitly reject")
 	}
 	if _, err := s.Invoke("save_connection", json.RawMessage(`{"input":{"password":123}}`)); err == nil || strings.Contains(err.Error(), "123") {

@@ -57,4 +57,18 @@ describe("desktop host routing", () => {
     unlisten();
     expect(cleanup).toHaveBeenCalledOnce();
   });
+
+  it("serializes terminal input and command submission without blocking other sessions", async () => {
+    Object.assign(window, { _wails: {} });
+    let finishFirst!: () => void;
+    runtime.byName.mockImplementation((_binding: string, _command: string, args: { dataBase64?: string }) => args.dataBase64 === "first" ? new Promise<void>((resolve) => { finishFirst = resolve; }) : Promise.resolve());
+    const first = api.terminalInput("ordered", "first");
+    const second = api.terminalCommand("ordered", "command");
+    const other = api.terminalInput("other", "independent");
+    await other;
+    expect(runtime.byName).toHaveBeenCalledTimes(2);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(runtime.byName.mock.calls.map((call) => call[1])).toEqual(["send_terminal_input", "send_terminal_input", "submit_terminal_command"]);
+  });
 });

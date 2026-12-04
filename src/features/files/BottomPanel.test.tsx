@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceTab } from "../../types";
 import { BottomPanel } from "./BottomPanel";
+import { useAppStore } from "../../stores/appStore";
 
 vi.mock("./FileManager", () => ({
   FileManager: () => <label>文件路径<input aria-label="测试文件路径" defaultValue="/root" /></label>,
@@ -20,6 +21,16 @@ const tab: WorkspaceTab = {
 };
 
 describe("BottomPanel", () => {
+  it("keeps commands available without mounting unsupported file management", () => {
+    const capabilities = useAppStore.getState().capabilities;
+    useAppStore.setState({ capabilities: { ...capabilities, files: false } });
+    try {
+      render(<BottomPanel tab={tab} height={330} collapsed={false} onToggle={vi.fn()} onResize={vi.fn()} />);
+      expect(screen.queryByLabelText("测试文件路径")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("测试命令筛选")).toBeVisible();
+      expect(screen.getByRole("button", { name: "文件" })).toBeDisabled();
+    } finally { useAppStore.setState({ capabilities }); }
+  });
   it("preserves file and command state while switching views", () => {
     render(<BottomPanel tab={tab} height={330} collapsed={false} onToggle={vi.fn()} onResize={vi.fn()} />);
     const filePath = screen.getByLabelText("测试文件路径");

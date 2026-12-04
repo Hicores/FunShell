@@ -21,6 +21,7 @@ export function sortSidebarProcesses(processes: ProcessInfo[], key: SidebarProce
 
 export function ServerSidebar() {
   const tabs = useAppStore((state) => state.tabs);
+  const monitorEnabled = useAppStore((state) => state.capabilities.monitor);
   const activeTabId = useAppStore((state) => state.activeTabId);
   const snapshots = useAppStore((state) => state.snapshots);
   const setSnapshot = useAppStore((state) => state.setSnapshot);
@@ -68,7 +69,7 @@ export function ServerSidebar() {
   }, [tabs]);
 
   useEffect(() => {
-    if (connectedSessionIds.length === 0) return;
+    if (!monitorEnabled || connectedSessionIds.length === 0) return;
     let disposed = false;
     const timers = new Map<string, number>();
     const refresh = async (sessionId: string) => {
@@ -97,7 +98,7 @@ export function ServerSidebar() {
       disposed = true;
       timers.forEach((timer) => window.clearTimeout(timer));
     };
-  }, [connectedSessionKey, setSnapshot]);
+  }, [connectedSessionKey, monitorEnabled, setSnapshot]);
 
   useEffect(() => {
     if (!sessionTab || !sessionConnected) return;
@@ -138,12 +139,13 @@ export function ServerSidebar() {
           <button type="button" title={hostRevealed ? "隐藏完整 IP" : "显示完整 IP"} aria-label={hostRevealed ? "隐藏完整 IP" : "显示完整 IP"} disabled={!connection} aria-pressed={hostRevealed} onClick={() => connection && setRevealedHosts((current) => ({ ...current, [connection.id]: !hostRevealed }))}>{hostRevealed ? <EyeOff size={13} /> : <Eye size={13} />}</button>
           <button type="button" title="复制 IP" disabled={!connection} onClick={() => connection && void navigator.clipboard.writeText(connection.host)}><Copy size={13} /></button>
         </div>
-        <button className="system-info-button" type="button" disabled={!sessionConnected} onClick={() => openWorkspace("system")}>
+        <button className="system-info-button" type="button" disabled={!sessionConnected || !monitorEnabled} onClick={() => openWorkspace("system")}>
           <ServerCog size={15} />系统信息
         </button>
       </div>
 
-      <div className="sidebar-block metrics-block">
+      {!monitorEnabled && <div className="mini-empty">当前版本暂不支持服务器监控</div>}
+      <div className="sidebar-block metrics-block" hidden={!monitorEnabled}>
         <div className="metric-line"><span>运行</span><strong>{snapshot ? formatDuration(snapshot.uptimeSeconds) : "-"}</strong></div>
         <div className="metric-line"><span>负载</span><strong>{snapshot ? snapshot.loadAverage.map((item) => item.toFixed(2)).join(", ") : "-"}</strong></div>
         <div className="resource-row"><span>CPU</span><ProgressBar value={snapshot?.cpuPercent ?? 0} label={`${snapshot?.cpuPercent.toFixed(0) ?? 0}%`} /></div>
@@ -153,6 +155,7 @@ export function ServerSidebar() {
 
       <div
         className={`sidebar-block process-mini ${sessionConnected ? "clickable" : ""}`}
+        hidden={!monitorEnabled}
         role="button"
         tabIndex={sessionConnected ? 0 : -1}
         aria-label="打开进程管理"
@@ -175,6 +178,7 @@ export function ServerSidebar() {
 
       <div
         className={`sidebar-block network-mini ${sessionConnected ? "clickable" : ""}`}
+        hidden={!monitorEnabled}
         role="button"
         tabIndex={sessionConnected ? 0 : -1}
         aria-label="打开网络监听"
@@ -205,11 +209,11 @@ export function ServerSidebar() {
         <NetworkRateChart samples={networkHistory[networkHistoryKey] ?? []} />
       </div>
 
-      <button className="latency-block" type="button" disabled={!sessionConnected} title="SSH 数据往返延迟" onClick={() => openWorkspace("network")}>
+      <button className="latency-block" type="button" disabled={!sessionConnected} title="SSH 数据往返延迟" onClick={() => monitorEnabled && openWorkspace("network")}>
         <Network size={15} /><strong>{latency == null ? "-" : `${latency} ms`}</strong><span>数据往返</span>
       </button>
 
-      <div className="filesystem-list">
+      <div className="filesystem-list" hidden={!monitorEnabled}>
         <div className="filesystem-head"><span>路径</span><span>可用/大小</span></div>
         {(snapshot?.filesystems ?? []).map((filesystem) => (
           <div key={`${filesystem.device}-${filesystem.mountPoint}`} className="filesystem-row">

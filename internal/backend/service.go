@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,20 +10,26 @@ import (
 	"funshell/internal/persistence"
 	"funshell/internal/portable"
 	"funshell/internal/security"
+	"funshell/internal/sshclient"
 )
 
 // Service exposes only Invoke to the WebView. Database handles, vault keys,
 // credential decryption, and internal helpers are never bound as IPC methods.
 type Service struct {
-	mu       sync.Mutex
-	closed   bool
-	paths    portable.Paths
-	db       *persistence.Database
-	settings *portable.SettingsStore
-	vault    *security.Vault
+	mu          sync.Mutex
+	storage     sync.Mutex
+	operations  sync.WaitGroup
+	shutdown    sync.Once
+	shutdownErr error
+	closed      bool
+	paths       portable.Paths
+	db          *persistence.Database
+	settings    *portable.SettingsStore
+	vault       *security.Vault
+	sessions    *sshclient.Manager
 }
 
-func Open(paths portable.Paths) (*Service, error) {
+func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, error) {
 	settings, err := portable.LoadSettings(paths.Settings)
 	if err != nil {
 		return nil, err
@@ -36,48 +43,60 @@ func Open(paths portable.Paths) (*Service, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Service{paths: paths, db: db, settings: settings, vault: vault}, nil
+	var emit sshclient.EventSink
+	if len(emitters) > 0 {
+		emit = emitters[0]
+	}
+	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sshclient.NewManager(db, vault, emit)}, nil
 }
 
 // ServiceShutdown is a Wails lifecycle method, excluded from frontend bindings.
 func (s *Service) ServiceShutdown() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	s.vault.Lock()
-	return s.db.Close()
+	s.shutdown.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		s.sessions.Close()
+		s.operations.Wait()
+		s.vault.Lock()
+		s.shutdownErr = s.db.Close()
+	})
+	return s.shutdownErr
 }
 
 type arguments struct {
-	IncludeDeleted bool               `json:"includeDeleted"`
-	ID             string             `json:"id"`
-	Deleted        *bool              `json:"deleted"`
-	FolderID       *string            `json:"folderId"`
-	FolderIDs      []string           `json:"folderIds"`
-	Input          json.RawMessage    `json:"input"`
-	Folder         json.RawMessage    `json:"folder"`
-	Route          json.RawMessage    `json:"route"`
-	Preset         json.RawMessage    `json:"preset"`
-	Profile        json.RawMessage    `json:"profile"`
-	Settings       *portable.Settings `json:"settings"`
-	Key            string             `json:"key"`
-	Direction      string             `json:"direction"`
-	Theme          string             `json:"theme"`
-	Password       string             `json:"password"`
-	Mode           string             `json:"mode"`
-	ConnectionID   *string            `json:"connectionId"`
-	Search         string             `json:"search"`
-	Limit          int                `json:"limit"`
-	Command        string             `json:"command"`
-	Favorite       bool               `json:"favorite"`
-	Name           string             `json:"name"`
-	PrivateKey     string             `json:"privateKey"`
-	Passphrase     *string            `json:"passphrase"`
-	Path           string             `json:"path"`
-	Algorithm      string             `json:"algorithm"`
+	IncludeDeleted     bool                   `json:"includeDeleted"`
+	ID                 string                 `json:"id"`
+	Deleted            *bool                  `json:"deleted"`
+	FolderID           *string                `json:"folderId"`
+	FolderIDs          []string               `json:"folderIds"`
+	Input              json.RawMessage        `json:"input"`
+	Folder             json.RawMessage        `json:"folder"`
+	Route              json.RawMessage        `json:"route"`
+	Preset             json.RawMessage        `json:"preset"`
+	Profile            json.RawMessage        `json:"profile"`
+	Settings           *portable.Settings     `json:"settings"`
+	Key                string                 `json:"key"`
+	Direction          string                 `json:"direction"`
+	Theme              string                 `json:"theme"`
+	Password           string                 `json:"password"`
+	Mode               string                 `json:"mode"`
+	ConnectionID       *string                `json:"connectionId"`
+	Search             string                 `json:"search"`
+	Limit              int                    `json:"limit"`
+	Command            string                 `json:"command"`
+	Favorite           bool                   `json:"favorite"`
+	Name               string                 `json:"name"`
+	PrivateKey         string                 `json:"privateKey"`
+	Passphrase         *string                `json:"passphrase"`
+	Path               string                 `json:"path"`
+	Algorithm          string                 `json:"algorithm"`
+	SessionID          string                 `json:"sessionId"`
+	RequestedSessionID string                 `json:"requestedSessionId"`
+	Columns            *int                   `json:"columns"`
+	Rows               *int                   `json:"rows"`
+	DataBase64         string                 `json:"dataBase64"`
+	Info               *sshclient.HostKeyInfo `json:"info"`
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {
@@ -94,18 +113,35 @@ func decode[T any](raw json.RawMessage) (T, error) {
 }
 
 func (s *Service) Invoke(command string, raw json.RawMessage) (any, error) {
+	return s.InvokeContext(context.Background(), command, raw)
+}
+
+func (s *Service) InvokeContext(ctx context.Context, command string, raw json.RawMessage) (any, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return nil, errors.New("程序正在关闭")
 	}
+	s.operations.Add(1)
+	s.mu.Unlock()
+	defer s.operations.Done()
 	var a arguments
 	if len(raw) != 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return nil, errors.New("命令参数格式错误")
 		}
 	}
+	// Network waits must never hold the configuration lock: disconnect and input
+	// must keep working while another session connects or executes a command.
 	switch command {
+	case "trust_host_key", "connect_session", "disconnect_session", "send_terminal_input", "submit_terminal_command", "resize_terminal", "execute_command", "activate_terminal_output", "measure_session_latency":
+		return s.sessionCommand(ctx, command, a)
+	}
+	s.storage.Lock()
+	defer s.storage.Unlock()
+	switch command {
+	case "get_backend_capabilities":
+		return map[string]bool{"ssh": true, "monitor": false, "files": false, "tunnels": false, "sshCompression": false}, nil
 	case "health":
 		return "ok", nil
 	case "get_runtime_paths":

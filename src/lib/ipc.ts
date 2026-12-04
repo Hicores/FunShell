@@ -13,6 +13,7 @@ import {
 } from "./mock";
 import type {
   AppSettings,
+  BackendCapabilities,
   CommandHistoryEntry,
   CommandPreset,
   ConnectionFolder,
@@ -40,6 +41,16 @@ import type {
 
 export const isTauri = () => "__TAURI_INTERNALS__" in window;
 export const isDesktop = () => isTauri() || isWails();
+export const fullCapabilities: BackendCapabilities = { ssh: true, monitor: true, files: true, tunnels: true, sshCompression: true };
+
+const terminalWrites = new Map<string, Promise<void>>();
+function serializeTerminalWrite(sessionId: string, action: () => Promise<void>): Promise<void> {
+  const next = (terminalWrites.get(sessionId) ?? Promise.resolve()).catch(() => undefined).then(action);
+  terminalWrites.set(sessionId, next);
+  const release = () => { if (terminalWrites.get(sessionId) === next) terminalWrites.delete(sessionId); };
+  void next.then(release, release);
+  return next;
+}
 
 const mockHistory: CommandHistoryEntry[] = [];
 const mockTransferHistory: TransferProgressEvent[] = [];
@@ -324,6 +335,7 @@ export async function onEvent<T>(name: string, callback: EventCallback<T>): Prom
 }
 
 export const api = {
+  capabilities: () => isWails() ? call<BackendCapabilities>("get_backend_capabilities") : Promise.resolve({ ...fullCapabilities }),
   getSettings: () => call<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
   saveQuickConnectionCollapsedFolders: (folderIds: string[]) => call<AppSettings>("save_quick_connection_collapsed_folders", { folderIds }),
@@ -348,8 +360,9 @@ export const api = {
   saveRoute: (route: RouteProfile) => call<RouteProfile>("save_route", { route }),
   connectSession: (connectionId: string, columns = 120, rows = 32, requestedSessionId?: string) => call<SessionDescriptor>("connect_session", { connectionId, columns, rows, requestedSessionId }),
   disconnectSession: (sessionId: string) => call<void>("disconnect_session", { sessionId }),
-  terminalInput: (sessionId: string, dataBase64: string) => call<void>("send_terminal_input", { sessionId, dataBase64 }),
-  terminalCommand: (sessionId: string, command: string) => call<void>("submit_terminal_command", { sessionId, command }),
+  terminalInput: (sessionId: string, dataBase64: string) => serializeTerminalWrite(sessionId, () => call<void>("send_terminal_input", { sessionId, dataBase64 })),
+  terminalCommand: (sessionId: string, command: string) => serializeTerminalWrite(sessionId, () => call<void>("submit_terminal_command", { sessionId, command })),
+  activateTerminal: (sessionId: string) => isWails() ? call<void>("activate_terminal_output", { sessionId }) : Promise.resolve(),
   resizeTerminal: (sessionId: string, columns: number, rows: number) => call<void>("resize_terminal", { sessionId, columns, rows }),
   trustHost: (host: string, port: number, algorithm: string, fingerprint: string) => call<void>("trust_host_key", { info: { host, port, algorithm, fingerprint } }),
   snapshot: (sessionId: string) => call<ServerSnapshot>("collect_server_snapshot", { sessionId }),

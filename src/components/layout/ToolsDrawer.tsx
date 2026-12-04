@@ -5,6 +5,7 @@ import { useAppStore } from "../../stores/appStore";
 
 export function ToolsDrawer() {
   const open = useAppStore((state) => state.toolsOpen);
+  const capabilities = useAppStore((state) => state.capabilities);
   const openWorkspace = useAppStore((state) => state.openWorkspace);
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
@@ -26,12 +27,12 @@ export function ToolsDrawer() {
   if (!open) return null;
   return (
     <aside className="tools-drawer">
-      <div className="route-input"><input value={target} onChange={(event) => setTarget(event.target.value)} /><button type="button" onClick={() => void traceRoute()}>路由追踪</button></div>
+      <div className="route-input"><input value={target} onChange={(event) => setTarget(event.target.value)} /><button type="button" disabled={!capabilities.monitor} onClick={() => void traceRoute()}>路由追踪</button></div>
       <div className="tool-actions">
-        <button type="button" onClick={() => void traceRoute()}><Route size={17} />路由追踪</button>
-        <button type="button" onClick={() => openWorkspace("processes")}><Activity size={17} />进程管理</button>
-        <button type="button" onClick={() => openWorkspace("network")}><Network size={17} />网络监控</button>
-        <button type="button" onClick={() => openWorkspace("tunnels")}><Waypoints size={17} />隧道管理</button>
+        <button type="button" disabled={!capabilities.monitor} onClick={() => void traceRoute()}><Route size={17} />路由追踪</button>
+        <button type="button" disabled={!capabilities.monitor} onClick={() => openWorkspace("processes")}><Activity size={17} />进程管理</button>
+        <button type="button" disabled={!capabilities.monitor} onClick={() => openWorkspace("network")}><Network size={17} />网络监控</button>
+        <button type="button" disabled={!capabilities.tunnels} onClick={() => openWorkspace("tunnels")}><Waypoints size={17} />隧道管理</button>
         <button type="button" onClick={() => notify("连接路线会在下次会话建立时自动测量并择优")}><RadioTower size={17} />自定义加速</button>
       </div>
       <div className="download-location"><span>下载: downloads</span></div>

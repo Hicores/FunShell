@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
@@ -29,7 +30,7 @@ type Bridge struct {
 	window  *application.WebviewWindow
 }
 
-func (b *Bridge) Invoke(command string, args json.RawMessage) (any, error) {
+func (b *Bridge) Invoke(ctx context.Context, command string, args json.RawMessage) (any, error) {
 	if command == "set_window_theme" {
 		var input struct {
 			Theme string `json:"theme"`
@@ -39,7 +40,7 @@ func (b *Bridge) Invoke(command string, args json.RawMessage) (any, error) {
 		}
 		return nil, desktop.SetTheme(uintptr(b.window.NativeWindow()), input.Theme == "dark")
 	}
-	return b.service.Invoke(command, args)
+	return b.service.InvokeContext(ctx, command, args)
 }
 
 func (b *Bridge) ServiceShutdown() error { return b.service.ServiceShutdown() }
@@ -96,7 +97,7 @@ func run() error {
 			},
 		},
 	})
-	service, err := backend.Open(paths)
+	service, err := backend.Open(paths, func(name string, data any) { app.Event.Emit(name, data) })
 	if err != nil {
 		return err
 	}

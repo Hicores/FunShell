@@ -101,6 +101,15 @@ export interface SessionDescriptor {
   connectionId: string;
   title: string;
   state: "connecting" | "connected" | "disconnected" | "error";
+  warnings?: string[];
+}
+
+export interface BackendCapabilities {
+  ssh: boolean;
+  monitor: boolean;
+  files: boolean;
+  tunnels: boolean;
+  sshCompression: boolean;
 }
 
 export type WorkspaceKind = "terminal" | "system" | "processes" | "network" | "tunnels";

@@ -15,7 +15,7 @@ Replace the Rust/Tauri host and every backend feature with Go/Wails, retaining t
 ## Steps
 
 - [x] Go/Wails desktop host, IPC adapter, portable paths/settings, SQLite compatibility, and Windows credential vault.
-- [ ] SSH terminal, host-key confirmation, password/key authentication, reconnect cancellation, proxies/jump hosts, sudo, and three-transport mode.
+- [x] SSH terminal, host-key confirmation, password/key authentication, reconnect cancellation, proxies/jump hosts, sudo, and three-transport mode.
 - [ ] SFTP browsing/editing, directory operations, archives, pipelined transfers, cancellation, and history.
 - [ ] Server/process/socket monitoring, network rate history, traceroute, and bundled IPv4/IPv6 GeoIP.
 - [ ] Local/remote/dynamic tunnels, lifecycle cleanup, and multi-distribution integration tests.
@@ -35,6 +35,8 @@ Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-go.ps1` f
 
 Run `scripts/test-go.ps1` for Go formatting, tests, and vet, and `scripts/test-go-ui.ps1` for native WebView startup against fresh temporary data. Add `-CompatibilityBackup <backup-directory>` to `test-go.ps1` to test an offline Rust database/settings snapshot; the test operates on temporary copies and never logs credential plaintext.
 
+Run `scripts/test-go-ssh.ps1` for isolated Debian, Alpine, and Rocky OpenSSH fixtures. Docker Compose builds/starts a uniquely named fixture project, runs opt-in Go SSH tests, and removes those containers/network afterward. The fixture ports are 2222/2223/2224; they must be available. Tests generate a temporary encrypted private key and authorize only its public key inside the disposable Debian container. The deleted repository fixture private key is not required. `-KeepRunning` retains the test project for investigation.
+
 ## Milestone verification
 
 Milestone 1 completed on 2026-12-04:
@@ -50,4 +52,17 @@ Milestone 1 completed on 2026-12-04:
 - Observed Go build time: 6.9 seconds for the first production build with frontend assets already built and Go dependencies/test cache available; 2.8 seconds for a subsequent complete script invocation including TypeScript/Vite. This is a partial backend with warm caches, not a full-feature or cold-cache comparison against Rust.
 - `npm audit` reports 9 existing findings in the unchanged frontend development-tool dependency chain. Adding the pinned Wails runtime changed no existing package versions.
 
-Next milestone: SSH session management and terminal transport. Go cannot connect to servers yet. File-manager native drag/drop, independent editor windows, monitoring, GeoIP, and tunnel execution remain scheduled after the SSH foundation. Keep using the Rust executable for the complete application until these steps pass their acceptance tests.
+Milestone 2 completed on 2026-12-04:
+
+- Real SSH terminal sessions support password, bounded keyboard-interactive password fallback, encrypted private keys, host-key confirmation/change detection, startup commands, PTY resize, terminal input/output, command execution, keepalive, and latency measurements. Existing trusted key types take precedence during host-key negotiation to avoid false fingerprint changes when moving from Rust.
+- Direct, HTTP CONNECT, authenticated SOCKS5, and jump-host routes work. Automatic selection uses three complete-banner probes and the median duration. Jump connections may themselves use direct/proxy routes; nested jump routes reject explicitly. Both jump and destination host keys are confirmed individually during connection/reconnection.
+- Single mode shares one authenticated transport; multi mode creates three distinct transports for terminal/commands, monitoring, and files. Sudo preparation probes passwordless access, sends password bytes over stdin when required, and discovers the elevated SFTP server path. Interactive terminals retain the login identity. SFTP implementation follows in the next milestone.
+- Pending session reservation and cancellation cover closing before/during connection and reconnection. Reconnection preallocates a new session ID while keeping the tab's stable ID and xterm instance. Initial terminal output is buffered until the frontend output subscription is ready. Input and command-bar writes are ordered per session.
+- Network operations no longer hold the configuration lock. Shutdown cancels SSH resources, waits for active operations, and then closes the vault/database. Closing the last tool tab also releases its session. Command-history recency remains ordered when Windows returns identical clock ticks.
+- The Go backend publishes capabilities; unsupported file/monitor/tunnel interfaces are disabled and monitor polling does not start. Command history/presets and SSH latency remain available. Go's SSH library has no compression support: saved preferences are preserved, connections use uncompressed SSH, and the UI explicitly reports that limitation.
+- Go tests/vet, formatting, and offline backup compatibility checks passed. SSH/backend tests passed with the Go race detector. In-process tests cover host-key rejection/change, password/key/keyboard authentication, output replay, resizing, command exit codes, missing exit status, cancellation/shutdown, route fallback, proxy authentication, jump forwarding, sudo, and transport assignment.
+- Real Docker OpenSSH tests passed on Debian, Alpine, and Rocky for terminal IO, PTY resizing, all three command roles, exit status, and latency. Debian additionally passed encrypted private-key authentication, password/NOPASSWD sudo, wrong-password rejection, and rejection of a user without sudo permission. Fixtures were removed after testing.
+- All 180 frontend tests passed, covering output-subscription readiness, ordered input, pending reconnect cancellation, tool-tab cleanup, both host-key confirmations, capability gating, and existing Tauri behavior. TypeScript/Vite and both Windows release builds passed. The Go release also passed the actual native WebView startup/SQLite/IPC readiness smoke test with fresh temporary data.
+- Artifacts: `dest-go/FunShell.exe` (16,487,424 bytes), `src-tauri/target/release/funshell.exe` and `dest/FunShell.exe` (20,596,736 bytes). Go linking reused the shared frontend assets and warm Go caches; the Go build script took 0.9 seconds on this run.
+
+Next milestone: SFTP browsing, file operations/editor windows, archives, and pipelined transfers with cancellation/history. Monitoring, GeoIP, and tunnels follow. Keep using the Rust executable for the complete application until these steps pass their acceptance tests.

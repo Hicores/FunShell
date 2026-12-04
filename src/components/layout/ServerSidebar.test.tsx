@@ -7,6 +7,22 @@ import type { WorkspaceTab } from "../../types";
 import { ServerSidebar, sortSidebarProcesses } from "./ServerSidebar";
 
 describe("ServerSidebar", () => {
+  it("skips unsupported monitor polling while retaining SSH latency", async () => {
+    const capabilities = useAppStore.getState().capabilities;
+    const connection = mockConnections[0];
+    const tab: WorkspaceTab = { id: "go-tab", sessionId: "go-session", connectionId: connection.id, title: connection.name, kind: "terminal", state: "connected" };
+    useAppStore.setState({ capabilities: { ...capabilities, monitor: false }, connections: mockConnections, tabs: [tab], activeTabId: tab.id, snapshots: {} });
+    const snapshot = vi.spyOn(api, "snapshot");
+    const latency = vi.spyOn(api, "sessionLatency").mockResolvedValue(12);
+    try {
+      const view = render(<ServerSidebar />);
+      await waitFor(() => expect(latency).toHaveBeenCalledWith(tab.sessionId));
+      expect(snapshot).not.toHaveBeenCalled();
+      expect(screen.getByText("当前版本暂不支持服务器监控")).toBeVisible();
+      expect(screen.getByRole("button", { name: "系统信息" })).toBeDisabled();
+      view.unmount();
+    } finally { useAppStore.setState({ capabilities }); }
+  });
   it("sorts the process summary in descending order without toggling direction", () => {
     const processes = [
       { pid: 1, user: "root", memoryBytes: 10, cpuPercent: 80, name: "cpu-heavy", command: "cpu-heavy" },
