@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"funshell/internal/filetransfer"
+	"funshell/internal/geoip"
+	"funshell/internal/monitor"
 	"funshell/internal/persistence"
 	"funshell/internal/portable"
 	"funshell/internal/remotefiles"
@@ -31,6 +33,10 @@ type Service struct {
 	sessions    *sshclient.Manager
 	files       remotefiles.Service
 	transfers   *filetransfer.Manager
+	monitor     monitor.Service
+	geoip       *geoip.Service
+	ctx         context.Context
+	cancel      context.CancelFunc
 }
 
 func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, error) {
@@ -52,7 +58,8 @@ func Open(paths portable.Paths, emitters ...sshclient.EventSink) (*Service, erro
 		emit = emitters[0]
 	}
 	sessions := sshclient.NewManager(db, vault, emit)
-	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sessions, files: remotefiles.Service{SSH: sessions}, transfers: filetransfer.New(sessions, db, emit)}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Service{paths: paths, db: db, settings: settings, vault: vault, sessions: sessions, files: remotefiles.Service{SSH: sessions}, transfers: filetransfer.New(sessions, db, emit), monitor: monitor.Service{SSH: sessions}, geoip: geoip.New(paths.Config, func() bool { return settings.Get().GeoIPEnabled }), ctx: ctx, cancel: cancel}, nil
 }
 
 // ServiceShutdown is a Wails lifecycle method, excluded from frontend bindings.
@@ -61,6 +68,7 @@ func (s *Service) ServiceShutdown() error {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		s.cancel()
 		s.sessions.Close()
 		s.operations.Wait()
 		s.vault.Lock()
@@ -116,6 +124,14 @@ type arguments struct {
 	RemotePath         string                 `json:"remotePath"`
 	TaskID             string                 `json:"taskId"`
 	Confirmed          bool                   `json:"confirmed"`
+	PID                uint32                 `json:"pid"`
+	Force              bool                   `json:"force"`
+	Protocol           string                 `json:"protocol"`
+	AddressFamily      string                 `json:"addressFamily"`
+	LocalPort          uint16                 `json:"localPort"`
+	Target             string                 `json:"target"`
+	Remote             *bool                  `json:"remote"`
+	IP                 string                 `json:"ip"`
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {
@@ -144,6 +160,11 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 	s.operations.Add(1)
 	s.mu.Unlock()
 	defer s.operations.Done()
+	operation, cancel := context.WithCancel(s.ctx)
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	defer cancel()
+	ctx = operation
 	var a arguments
 	if len(raw) != 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -157,12 +178,14 @@ func (s *Service) InvokeContext(ctx context.Context, command string, raw json.Ra
 		return s.sessionCommand(ctx, command, a)
 	case "list_remote_files", "list_remote_identities", "read_remote_text", "write_remote_text", "create_remote_file", "create_remote_directory", "rename_remote_path", "delete_remote_path", "chmod_remote_path", "chown_remote_path", "create_remote_archive", "extract_remote_archive", "upload_remote_file", "download_remote_file", "upload_remote_directory", "inspect_local_upload", "cancel_file_transfer", "open_remote_file":
 		return s.fileCommand(ctx, command, a)
+	case "collect_server_snapshot", "get_system_info", "list_processes", "get_process_details", "terminate_process", "list_socket_listeners", "list_socket_connections", "trace_route", "lookup_geo_ip":
+		return s.monitorCommand(ctx, command, a)
 	}
 	s.storage.Lock()
 	defer s.storage.Unlock()
 	switch command {
 	case "get_backend_capabilities":
-		return map[string]bool{"ssh": true, "monitor": false, "files": true, "tunnels": false, "sshCompression": false}, nil
+		return map[string]bool{"ssh": true, "monitor": true, "files": true, "tunnels": false, "sshCompression": false}, nil
 	case "health":
 		return "ok", nil
 	case "get_runtime_paths":

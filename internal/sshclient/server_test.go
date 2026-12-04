@@ -221,6 +221,8 @@ func (s *testSSHServer) session(channel ssh.Channel, requests <-chan *ssh.Reques
 			status := uint32(0)
 			var stdout, stderr string
 			switch {
+			case payload.Command == "printf '%s' '__FUNSHELL_LATENCY__'":
+				stdout = "__FUNSHELL_LATENCY__"
 			case payload.Command == "test-command":
 				stdout, stderr, status = "OUT", "ERR", 7
 			case payload.Command == "id -u":

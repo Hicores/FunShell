@@ -55,19 +55,29 @@ func (w outputWriter) Write(data []byte) (int, error) {
 }
 
 func executeTransport(ctx context.Context, t *transport, command string, input []byte) (ExecResult, error) {
+	return execute(ctx, t, command, input, true)
+}
+func execute(ctx context.Context, t *transport, command string, input []byte, abortTransport bool) (ExecResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ExecResult{}, err
 	}
 	// OpenChannel/Start can wait for a peer which ignores channel requests. Closing
 	// this transport on cancellation unblocks those waits as well as output reads.
-	stop := context.AfterFunc(ctx, func() { t.Close() })
-	defer stop()
+	if abortTransport {
+		stop := context.AfterFunc(ctx, func() { t.Close() })
+		defer stop()
+	}
 	remote, err := t.client.NewSession()
 	if err != nil {
 		return ExecResult{}, err
 	}
 	defer remote.Close()
-	output := &boundedOutput{close: func() { t.Close() }}
+	stopChannel := context.AfterFunc(ctx, func() { remote.Close() })
+	defer stopChannel()
+	if err := ctx.Err(); err != nil {
+		return ExecResult{}, err
+	}
+	output := &boundedOutput{close: func() { remote.Close() }}
 	remote.Stdout, remote.Stderr = outputWriter{output, false}, outputWriter{output, true}
 	if input != nil {
 		remote.Stdin = bytes.NewReader(input)
@@ -125,33 +135,47 @@ func (m *Manager) Execute(ctx context.Context, id string, role Role, command str
 		if err != nil {
 			return ExecResult{}, err
 		}
-		defer clear(input)
 	}
-	return executeTransport(operation, t, command, input)
+	select {
+	case s.commands <- struct{}{}:
+	case <-operation.Done():
+		clear(input)
+		return ExecResult{}, operation.Err()
+	}
+	type reply struct {
+		result ExecResult
+		err    error
+	}
+	done := make(chan reply, 1)
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		<-s.commands
+		clear(input)
+		return ExecResult{}, context.Canceled
+	}
+	m.jobs.Go(func() {
+		defer func() { <-s.commands }()
+		defer clear(input)
+		result, err := execute(operation, t, command, input, false)
+		done <- reply{result, err}
+	})
+	m.mu.Unlock()
+	select {
+	case <-operation.Done():
+		return ExecResult{}, operation.Err()
+	case reply := <-done:
+		return reply.result, reply.err
+	}
 }
 
 func (m *Manager) Latency(ctx context.Context, id string) (float64, error) {
-	s, err := m.get(id)
-	if err != nil {
-		return 0, err
-	}
-	s.mu.RLock()
-	t, ready := s.roles[MonitorRole], s.ready
-	s.mu.RUnlock()
-	if !ready {
-		return 0, errors.New("终端仍在连接中")
-	}
-	operation, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	operation, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	stop := context.AfterFunc(ctx, cancel)
-	defer stop()
-	stopTransport := context.AfterFunc(operation, func() { t.Close() })
-	defer stopTransport()
 	started := time.Now()
-	// A failure reply still measures an authenticated SSH round trip.
-	_, _, err = t.client.SendRequest("keepalive@openssh.com", true, nil)
-	if operation.Err() != nil {
-		return 0, operation.Err()
+	result, err := m.Execute(operation, id, MonitorRole, "printf '%s' '__FUNSHELL_LATENCY__'", false)
+	if err == nil && result.Stdout != "__FUNSHELL_LATENCY__" {
+		err = errors.New("SSH 延迟探针响应不完整")
 	}
 	return float64(time.Since(started).Microseconds()) / 1000, err
 }
