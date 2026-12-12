@@ -394,6 +394,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
           rows={commandRows}
           value={command}
           disabled={tab.state !== "connected"}
+          data-allow-native-menu={tab.state === "connected" ? "" : undefined}
           placeholder={tab.state === "connecting" ? "正在连接服务器..." : tab.state === "error" ? "连接失败，请重新连接" : "命令输入（Enter 执行，Shift+Enter 换行）"}
           onChange={(event) => { setCommand(event.target.value); setHistoryIndex(null); }}
           onKeyDown={(event) => {

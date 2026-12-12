@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useDesktopGuards } from "../../app/useDesktopGuards";
 import * as ipc from "../../lib/ipc";
 import { api } from "../../lib/ipc";
 import { useAppStore } from "../../stores/appStore";
@@ -64,6 +65,21 @@ describe("terminal context clipboard actions", () => {
     fireEvent.contextMenu(input, { clientX: 30, clientY: 40 });
     return input;
   }
+
+  it("allows the native paste and copy menu only in the editable command input", () => {
+    renderHook(useDesktopGuards);
+    const { rerender } = render(<TerminalView tab={tab} active />);
+    const input = screen.getByPlaceholderText<HTMLTextAreaElement>(/命令输入/);
+
+    expect(fireEvent.contextMenu(input)).toBe(true);
+    fireEvent.change(input, { target: { value: "echo hello" } });
+    input.setSelectionRange(5, 10);
+    expect(fireEvent.contextMenu(input)).toBe(true);
+    expect(fireEvent.contextMenu(screen.getByTitle("执行"))).toBe(false);
+
+    rerender(<TerminalView tab={{ ...tab, state: "disconnected" }} active />);
+    expect(fireEvent.contextMenu(input)).toBe(false);
+  });
 
   it("keeps the terminal focused so input blur cannot dismiss the menu before click", async () => {
     render(<TerminalView tab={tab} active />);
