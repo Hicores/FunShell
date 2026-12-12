@@ -66,19 +66,71 @@ describe("terminal context clipboard actions", () => {
     return input;
   }
 
-  it("allows the native paste and copy menu only in the editable command input", () => {
+  function openCommandMenu(value: string, start: number, end = start) {
     renderHook(useDesktopGuards);
-    const { rerender } = render(<TerminalView tab={tab} active />);
+    render(<TerminalView tab={tab} active />);
     const input = screen.getByPlaceholderText<HTMLTextAreaElement>(/命令输入/);
-
-    expect(fireEvent.contextMenu(input)).toBe(true);
-    fireEvent.change(input, { target: { value: "echo hello" } });
-    input.setSelectionRange(5, 10);
-    expect(fireEvent.contextMenu(input)).toBe(true);
-    expect(fireEvent.contextMenu(screen.getByTitle("执行"))).toBe(false);
-
-    rerender(<TerminalView tab={{ ...tab, state: "disconnected" }} active />);
+    fireEvent.change(input, { target: { value } });
+    input.setSelectionRange(start, end);
     expect(fireEvent.contextMenu(input)).toBe(false);
+    expect(screen.getByRole("menu")).toHaveClass("context-menu");
+    return input;
+  }
+
+  it("copies the command selection without disturbing the terminal selection", async () => {
+    const input = openCommandMenu("echo hello", 5, 10);
+    const copy = screen.getByRole("button", { name: "复制文本" });
+    expect(fireEvent.mouseDown(copy)).toBe(false);
+    fireEvent.click(copy);
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith("hello"));
+    expect(terminalState.clear).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("inserts at the caret and disables copy without a command selection", async () => {
+    const input = openCommandMenu("echo !", 5);
+    expect(screen.getByRole("button", { name: "复制文本" })).toBeDisabled();
+    expect(navigator.clipboard.readText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+    await waitFor(() => expect(input).toHaveValue("echo clipboard text!"));
+    expect(input.selectionStart).toBe("echo clipboard text".length);
+    expect(input.selectionEnd).toBe(input.selectionStart);
+    expect(input).toHaveFocus();
+  });
+
+  it("replaces selected text with multiline clipboard text and waits for explicit submission", async () => {
+    const execute = vi.spyOn(api, "terminalCommand").mockResolvedValue(undefined);
+    vi.mocked(navigator.clipboard.readText).mockResolvedValue("one\r\necho two");
+    const input = openCommandMenu("echo old!", 5, 8);
+    fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+    await waitFor(() => expect(input).toHaveValue("echo one\necho two!"));
+    expect(input.rows).toBe(2);
+    expect(execute).not.toHaveBeenCalled();
+    expect(terminalState.paste).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(execute).toHaveBeenCalledExactlyOnceWith(tab.sessionId, "echo one\necho two!"));
+  });
+
+  it("keeps newer edits when a clipboard read finishes late", async () => {
+    let finishRead!: (text: string) => void;
+    vi.mocked(navigator.clipboard.readText).mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+    const input = openCommandMenu("echo old", 5, 8);
+    fireEvent.click(screen.getByRole("button", { name: "粘贴" }));
+    fireEvent.change(input, { target: { value: "echo new" } });
+    await act(async () => finishRead("late"));
+    expect(input).toHaveValue("echo new");
+  });
+
+  it("dismisses the menu and blocks command actions after disconnect", () => {
+    const { rerender } = render(<TerminalView tab={tab} active />);
+    const input = screen.getByPlaceholderText(/命令输入/);
+    fireEvent.contextMenu(input);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    rerender(<TerminalView tab={{ ...tab, state: "disconnected" }} active />);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(input);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("keeps the terminal focused so input blur cannot dismiss the menu before click", async () => {

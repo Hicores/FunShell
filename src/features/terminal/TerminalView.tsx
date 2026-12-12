@@ -32,6 +32,15 @@ interface TerminalViewProps {
 
 export type TerminalContextAction = "copy" | "paste";
 
+type ClipboardContext = { x: number; y: number; text: string } & (
+  | { target: "terminal"; action: TerminalContextAction }
+  | { target: "command"; input: HTMLTextAreaElement }
+);
+
+function preserveInputFocus(event: MouseEvent<HTMLButtonElement>) {
+  if (event.button === 0) event.preventDefault();
+}
+
 export function shouldWriteTerminalStatus(state: string) {
   return state !== "connected" && state !== "reconnected";
 }
@@ -64,7 +73,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const historyCaptureRef = useRef<TerminalRenderedHistory | null>(null);
-  const [context, setContext] = useState<{ x: number; y: number; action: TerminalContextAction; text: string } | null>(null);
+  const [context, setContext] = useState<ClipboardContext | null>(null);
   const contextRequestRef = useRef(0);
   const [terminalFontFamily, setTerminalFontFamily] = useState(DEFAULT_TERMINAL_FONT_FAMILY);
   const [terminalFontSize, setTerminalFontSize] = useState(13);
@@ -257,6 +266,11 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
   }, [tab.sessionId, tab.state]);
 
   useEffect(() => {
+    ++contextRequestRef.current;
+    setContext(null);
+  }, [active, tab.sessionId, tab.state]);
+
+  useEffect(() => {
     if (active) window.setTimeout(() => fitRef.current?.fit(), 0);
   }, [active]);
 
@@ -296,6 +310,22 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     setContext(null);
   };
 
+  const editCommand = (value: string) => {
+    setCommand(value);
+    setHistoryIndex(null);
+  };
+
+  const openCommandContextMenu = (event: MouseEvent<HTMLTextAreaElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const input = event.currentTarget;
+    if (input.disabled || !active) return;
+    ++contextRequestRef.current;
+    input.focus();
+    const text = input.value.slice(input.selectionStart, input.selectionEnd);
+    setContext({ x: event.clientX, y: event.clientY, target: "command", input, text });
+  };
+
   const openTerminalContextMenu = async (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -304,7 +334,7 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     if (!terminal) return;
     const selection = terminal.hasSelection() ? terminal.getSelection() : "";
     if (selection) {
-      setContext({ x: event.clientX, y: event.clientY, action: "copy", text: selection });
+      setContext({ x: event.clientX, y: event.clientY, target: "terminal", action: "copy", text: selection });
       return;
     }
     let clipboard = "";
@@ -315,24 +345,42 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     }
     if (request !== contextRequestRef.current) return;
     const action = terminalContextAction(selection, clipboard);
-    setContext(action ? { x: event.clientX, y: event.clientY, action, text: clipboard } : null);
+    setContext(action ? { x: event.clientX, y: event.clientY, target: "terminal", action, text: clipboard } : null);
   };
 
   const copySelection = async () => {
     if (!context?.text) return;
     try {
       await navigator.clipboard.writeText(context.text);
-      terminalRef.current?.clearSelection();
+      if (context.target === "terminal") terminalRef.current?.clearSelection();
     } catch (error) {
       notify(`复制文本失败: ${String(error)}`);
     } finally {
-      scheduleTerminalFocus(() => terminalRef.current);
+      if (context.target === "terminal") scheduleTerminalFocus(() => terminalRef.current);
     }
   };
 
-  const pasteClipboard = () => {
-    if (context?.text) terminalRef.current?.paste(context.text);
-    scheduleTerminalFocus(() => terminalRef.current);
+  const pasteClipboard = async () => {
+    if (!context) return;
+    if (context.target === "terminal") {
+      terminalRef.current?.paste(context.text);
+      scheduleTerminalFocus(() => terminalRef.current);
+      return;
+    }
+    const { input } = context;
+    const { value, selectionStart, selectionEnd } = input;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || input.disabled || document.activeElement !== input || tab.sessionId !== sessionIdRef.current) return;
+      if (input.value !== value || input.selectionStart !== selectionStart || input.selectionEnd !== selectionEnd) return;
+      const insertion = text.replace(/\r\n?/g, "\n");
+      // WebView2 records insertText in the textarea's native undo history.
+      if (document.execCommand?.("insertText", false, insertion)) return;
+      input.setRangeText(insertion, selectionStart, selectionEnd, "end");
+      editCommand(input.value);
+    } catch (error) {
+      notify(`粘贴文本失败: ${String(error)}`);
+    }
   };
 
   const saveTerminalSettings = async () => {
@@ -365,8 +413,13 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
     <div className="terminal-view" style={terminalStyle}>
       <div ref={hostRef} className="xterm-host" onContextMenu={(event) => void openTerminalContextMenu(event)} />
       {context && (
-        <ContextMenu x={context.x} y={context.y} onClose={closeTerminalContextMenu}>
-          <button type="button" onMouseDown={(event) => { if (event.button === 0) event.preventDefault(); }} onClick={() => void (context.action === "copy" ? copySelection() : pasteClipboard())}>{context.action === "copy" ? "复制文本" : "粘贴"}</button>
+        <ContextMenu key={context.target} x={context.x} y={context.y} onClose={closeTerminalContextMenu}>
+          {(context.target === "command" || context.action === "copy") && (
+            <button type="button" disabled={!context.text} onMouseDown={preserveInputFocus} onClick={() => void copySelection()}>复制文本</button>
+          )}
+          {(context.target === "command" || context.action === "paste") && (
+            <button type="button" onMouseDown={preserveInputFocus} onClick={() => void pasteClipboard()}>粘贴</button>
+          )}
         </ContextMenu>
       )}
       <TerminalSettingsDialog
@@ -394,10 +447,11 @@ export function TerminalView({ tab, active }: TerminalViewProps) {
           rows={commandRows}
           value={command}
           disabled={tab.state !== "connected"}
-          data-allow-native-menu={tab.state === "connected" ? "" : undefined}
+          onContextMenu={openCommandContextMenu}
           placeholder={tab.state === "connecting" ? "正在连接服务器..." : tab.state === "error" ? "连接失败，请重新连接" : "命令输入（Enter 执行，Shift+Enter 换行）"}
-          onChange={(event) => { setCommand(event.target.value); setHistoryIndex(null); }}
+          onChange={(event) => editCommand(event.target.value)}
           onKeyDown={(event) => {
+            if (context?.target === "command") closeTerminalContextMenu();
             if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit(); return; }
             if (event.key === "ArrowUp" && !command.includes("\n") && history.length) {
               event.preventDefault();
